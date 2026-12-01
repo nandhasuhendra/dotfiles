@@ -25,15 +25,15 @@ task:
     performance-engineer: "@review_tier"
     summary-reviewer: "@summary_tier"
 modelRoles:
-  doc_tier: zai/glm-5.2:low
-  human_tier: zai/glm-5.3-flash:low
-  execution_tier: opencode-go/glm-5.3-flash:low
+  doc_tier: zai/glm-5.3-flash:max
+  human_tier: zai/glm-5.3-flash:max
+  execution_tier: zai/glm-5.3-flash:low
   review_tier: zai/glm-5.3-flash:low
-  summary_tier: zai/glm-5.3:high
-  qa_tier: opencode-go/glm-5.3-flash:low
-  security_tier: zai/glm-5.2:low
+  summary_tier: zai/glm-5.3-flash:high
+  qa_tier: zai/glm-5.3-flash:low
+  security_tier: zai/glm-5.3-flash:max
   commit: openrouter/nvidia/nemotron-3.5-lightning:free
-  default: zai/glm-5.3-flash:low
+  default: zai/glm-5.3-flash:high
 retry:
   modelFallback: true
   fallbackOn: any

@@ -85,6 +85,12 @@ For a reproduced check, record the command, exact test input, sandbox limits, an
 
 Before delegation, the parent writes `run-metadata.json` with at least `run_id`, `repo`, `target`, `source_ref`, `profile`, `scope_paths`, `budget` (null if unset), `execution_policy: "sandboxed-source-and-local-only"`, selected companion files, prior-run paths, shared-file owners, and `run_status: "in_progress"`. Update metadata only when those facts change; candidate state belongs in the coverage ledger and `findings.json`.
 
+## Context economy and rerun avoidance
+
+- **Agents return compact verdicts; files carry the detail.** A hunter, critic, or verifier's returned result is one compact JSON object of at most ~2 KB (decision/verdict, counts, fingerprints, artifact paths). Full records, traces, evidence, and hardening notes go only into agent-owned files (`agents/<id>/result.json`, scratch artifacts). The parent consolidates the ledger and `findings.json` by reading those files with scripted `node -e`/`jq` mapping — never by re-typing record contents through the transcript, and never by asking an agent to echo file contents back.
+- **Fix ledger/findings schema errors with scripts, not agents.** On validator failure, read only the failing field names, map/patch with a one-off script, and revalidate. Do not re-dispatch an agent or re-read whole validator sources to fix a field shape.
+- **No fresh wave over unchanged source.** If `run-metadata.json` source ref, HEAD SHA, and diff hash are byte-identical to a prior compatible run's, carry its covered units and record dispositions per the prior-runs rules instead of dispatching a new hunter wave; audit only the changed delta (new/changed files → new units).
+
 ## Full audit planning
 
 The coverage, prior-run, profile, and budget requirements in this section apply only in full audit mode.
