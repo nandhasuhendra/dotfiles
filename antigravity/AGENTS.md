@@ -23,3 +23,6 @@ This is an opt-in workflow port. Do not activate it for ordinary questions, unre
 - Keep handoffs compact: scope, paths, decisions, fingerprint, blockers, next action.
 - At major milestones, preserve durable state in the repository's workflow artifacts before context compaction.
 - Do not assume Antigravity compaction has OMP's configurable 60,000-token threshold.
+- Prefer a lightweight model (e.g., Gemini 4 Hydrogen with low/medium thinking) for daily iteration.
+- Use selective reviews for daily iteration; reserve multi-subagent `/review-all` for before ship/PR.
+- Start a new session per small milestone using `/work-resume` instead of relying on auto-compaction.
