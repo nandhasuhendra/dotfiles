@@ -9,7 +9,7 @@ This is a standalone, opt-in engineering workflow for Google's Antigravity CLI. 
 | `/work-*`, `/review-*`, `/security-audit` | Agent Skills, automatically exposed as slash commands |
 | OMP custom agents | `.agents/agents/*.md` in this source tree; installed globally |
 | OMP RULES/rules | A compact global `AGENTS.md` activation contract |
-| OMP MCP config | Antigravity `mcp_config.json` (Context7 + Playwright) |
+| OMP MCP config | Antigravity `mcp_config.json` (Context7 by default; Playwright optional via `mcp_config.playwright.json`) |
 | Installer | `install-antigravity.sh` |
 | OMP native `ask` | Built-in `ask_question` tool across `/work-*` and `/review-*`, with explicit stop-and-wait on gates |
 | OMP native `task` | Antigravity custom subagents via `invoke_subagent`; independence must be checked |
@@ -42,10 +42,20 @@ A skill is the native Antigravity CLI equivalent of a reusable command: it is au
 
 ## MCP
 
-- **Context7**: hosted HTTP MCP for current library/framework documentation.
-- **Playwright**: local stdio MCP using `npx -y @playwright/mcp@0.0.83 --headless`.
+- **Context7** (enabled by default in `mcp_config.json`): hosted HTTP MCP for current library/framework documentation.
+- **Playwright** (optional in `mcp_config.playwright.json`): local stdio MCP using `npx -y @playwright/mcp@0.0.83 --headless --browser=chromium`.
+
+To keep token and quota usage low during daily coding, `mcp_config.json` only includes `context7` by default. When UI/E2E verification is needed, merge or temporarily enable the `playwright` entry from `antigravity/mcp_config.playwright.json` into `~/.gemini/config/mcp_config.json` (or copy it over for the verification session), then restore the default config afterward.
 
 The Playwright browser is a testing tool, not a security sandbox. Do not use real credentials or production endpoints during security audits.
+
+## Token & quota optimization
+
+To prevent Antigravity from indexing or reading heavy build artifacts, lockfiles, dependencies, and binary assets in Go and web frontend repositories, copy `antigravity/.antigravityignore` into your project root:
+
+```bash
+cp antigravity/.antigravityignore /path/to/your-project/.antigravityignore
+```
 
 ## Bundled security audit
 
@@ -56,17 +66,3 @@ The complete Cloudflare `security-audit` skill, companion prompts, JSON schema, 
 1. OMP's `ask` is a native blocking gate. Antigravity skills instead instruct the primary agent to ask in chat and stop. Approval is not machine-enforced or cryptographically session-bound.
 2. Antigravity's subagent tool names, scheduling and parallel behavior depend on the installed CLI version. Verify each delegation in the transcript; never claim delegation that did not happen.
 3. OMP's `compaction.thresholdTokens: 60000` has no confirmed equivalent CLI setting. Antigravity handles context compaction internally; preserve durable state in files and compact at milestones.
-4. OMP provider modelRoles and retry fallback chains do not map to Antigravity. This port uses the active Antigravity model selected by the user.
-5. Deep security audit execution requires an OS-enforced sandbox. If one is unavailable, source inspection may continue but target-controlled code must not be executed and findings remain `needs_validation`.
-
-## Validation
-
-After install:
-```bash
-agy agents
-agy skills
-agy mcp list
-```
-Then open a fresh CLI session and try `/work-status` in a repository with an OpenSpec change. Review the generated plan before using `/work-build`.
-
-See [WORKFLOW-PARITY.md](WORKFLOW-PARITY.md) for the migration matrix and acceptance checklist.
