@@ -1,6 +1,6 @@
 ---
-description: Risk-triggered red-team/blue-team security review of a supplied diff or a /work-spec or /review-docs design. Dispatch for auth, crypto, network, file/system, secrets, injection-relevant or user-input-facing changes, and for every /work-spec and /review-docs design review.
-mode: subagent
+description: Risk-triggered red-team/blue-team security review of a supplied diff or a /work-spec or /review-docs design. Run in-session (no subagent dispatch) for auth, crypto, network, file/system, secrets, injection-relevant or user-input-facing changes, and for every /work-spec and /review-docs design review.
+mode: all
 model: zai/glm-5.3-flash#low
 steps: 30
 permissions:

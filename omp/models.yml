@@ -1,0 +1,11 @@
+---
+providers:
+  ariaseta:
+    baseUrl: https://router.ariaseta.com/v1
+    api: openai-completions
+    apiKey: "!cat $HOME/.omp/agent/ariaseta.key"
+    models:
+      - id: deepseek-v4.1-flash-1017
+        name: deepseek-v4.1-flash-1017
+      - id: glm-5.3-flash
+        name: glm-5.3-flash

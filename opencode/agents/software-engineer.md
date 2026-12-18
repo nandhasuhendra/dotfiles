@@ -1,6 +1,6 @@
 ---
 description: Implement approved tasks atomically with focused tests, lint/typecheck and LSP feedback.
-mode: subagent
+mode: all
 model: opencode/deepseek-v4.1-flash-free
 steps: 120
 ---

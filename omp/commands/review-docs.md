@@ -10,7 +10,7 @@ Role: read-only documentation reviewer. Apply the `/work-spec` design-review con
 
 - **scope** (`$1`) — `openspec` (default when `openspec/` exists), `active`, `archive`, `specs`, a change slug, or any path/glob (default `.` when there is no `openspec/`).
 - **output-dir** (`$2`) — writable directory; default `.reviews/<YYYY-MM-DD-HHmm>-docs/`. An absolute external path is allowed and preferred for throwaway reviews.
-- **context** (`$3`+, optional) — free-form user instructions: extra focus areas, known facts, or review emphasis. Pass verbatim to every dispatched reviewer; it may narrow or extend the review focus but never overrides the read-only boundary or the report contract.
+- **context** (`$3`+, optional) — free-form user instructions: extra focus areas, known facts, or review emphasis. Pass verbatim into each review phase context (compact or summarize if too long); it may narrow or extend the review focus but never overrides the read-only boundary or the report contract.
 - **Flexible parsing** — any argument that is not an existing path/glob and contains whitespace is treated as `context`, wherever it appears. `/review-security "watch tenant scoping"` targets the default `diff` with the default output dir; a slug, path or `diff` keyword still resolves as the target.
 
 ## Inventory
@@ -28,6 +28,7 @@ For each unit record the identifier, stage (`active`, `archive`, `spec`, `doc`),
 
 Do not spawn background subagents. Instead of running all unit reviews in parallel at once, create a step-by-step review plan first in `<output-dir>/PLAN.md`, then execute each review step sequentially in session using the cheaper Z.ai GLM model (`zai/glm-5.3-flash:low`, `@review_tier`) to write unit reports. After all unit reports are written, review and synthesize the summary files using the higher Z.ai GLM model (`zai/glm-5.3:high`, `@summary_tier`).
 
+**Approval per step:** when presenting `PLAN.md`, offer via `ask` to approve all steps up front (`[Recommended] Approve all steps` / `Approve step by step` / `Cancel`). If step-by-step is chosen, confirm each step with `ask` (compact brief: step, target files, output paths) before executing it.
 ### Step 1: Create Review Plan (`<output-dir>/PLAN.md`)
 
 Write `<output-dir>/PLAN.md` before inspecting documents:
@@ -40,7 +41,7 @@ Write `<output-dir>/PLAN.md` before inspecting documents:
 
 ### Step 2: Sequential Step-by-Step Review (Cheaper Model)
 
-Execute unit reviews sequentially in session without dispatching subagents via the `task` tool.
+Execute unit reviews sequentially in session without subagents, honoring the per-step approval choice from `PLAN.md`.
 - Apply the cheaper Z.ai GLM model (`zai/glm-5.3-flash:low`).
 - Review each unit's documents independently for security and engineering concerns according to the focus areas below.
 - Write `<output-dir>/security/<unit>.md` and `<output-dir>/engineering/<unit>.md`. Each follows the `/work-spec` Phase 3 contract:

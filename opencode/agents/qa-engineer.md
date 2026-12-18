@@ -1,6 +1,6 @@
 ---
 description: Independent, read-only behavior verification: run tests and validate acceptance criteria and user-visible behavior.
-mode: subagent
+mode: all
 model: opencode/deepseek-v4.1-flash-free
 steps: 40
 permissions:

@@ -1,6 +1,6 @@
 ---
 description: Independent, read-only code review of a supplied target diff or branch change set.
-mode: subagent
+mode: all
 model: zai/glm-5.3-flash#low
 steps: 30
 permissions:

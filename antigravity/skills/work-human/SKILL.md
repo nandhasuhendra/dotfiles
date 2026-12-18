@@ -5,7 +5,7 @@ description: Produce stakeholder-readable PRD, technical document, task breakdow
 
 # /work-human <slug>
 
-Documentation-only. If `<slug>` is omitted or ambiguous, use the built-in `ask_question` tool to ask the user which change to use. Require the change's current-conversation Gate 2 approval; if this is a new conversation or approval is not present, use `ask_question` to ask the user to reconfirm Gate 2 approval (`(Recommended) Yes — Gate 2 was Approved for this change`, `No — stop; run /work-spec first`, `Not sure — stop; run /work-status`) and stop unless confirmed.
+Documentation-only. If `<slug>` is omitted or ambiguous, use the built-in `ask_question` tool to ask the user which change to use. Require the change's current-conversation Gate 2 approval; if this is a new conversation or approval is not present, use `ask_question` to ask the user to reconfirm Gate 2 approval (`(Recommended) Yes — Gate 2 was Approved for this change`, `No — stop; run /work-spec first`, `Not sure — stop; run /work-status`) and stop unless confirmed. No subagents: run synthesis in-session under the `tech-lead` persona, gated by `ask_question` approval, using only the artifacts and templates as context (compacted if long).
 
 Read `proposal.md`, `design.md`, and `tasks.md`, and use the installed templates under `~/.gemini/config/templates/{PRD,TECH-DOC,HUMAN-TASK-BREAKDOWN,TEST-PLAN}.md` (or relevant templates in the target repository).
 

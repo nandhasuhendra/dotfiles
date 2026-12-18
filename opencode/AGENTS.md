@@ -4,7 +4,7 @@ Small always-loaded contract. Detailed procedures live inside each command file;
 
 ## Activation
 
-Apply this workflow only when the user explicitly invokes `/work-spec`, `/work-human`, `/work-build`, `/work-resume`, `/work-status` or `/work-ship`, or explicitly requests one of the workflow subagents. Ordinary questions, unrelated coding, or incidental mentions do not activate it. `/work-status` is read-only and never starts planning.
+Apply this workflow only when the user explicitly invokes `/work-spec`, `/work-human`, `/work-build`, `/work-resume`, `/work-status` or `/work-ship`, or explicitly requests one of the workflow phases or agent personas. Ordinary questions, unrelated coding, or incidental mentions do not activate it. `/work-status` is read-only and never starts planning.
 
 ## Command ownership
 
@@ -29,8 +29,8 @@ Apply this workflow only when the user explicitly invokes `/work-spec`, `/work-h
 - No application implementation before an explicit Gate 2 "Approved" answer in the current session.
 - Approval is session-local: never infer it from files, checked tasks, reports, silence or prior sessions.
 - Quality-only review/QA is read-only for project files; its summary is written back to the change docs and human docs.
-- `review-and-qa` records the deterministic risk-trigger result as `security.md` (`deferred`/`not_triggered`) and dispatches at most 2 subagents; deep security audits belong to the standalone `/security-audit`.
-- `/work-spec` runs independent `security-engineer` and `principal-engineer` design reviews (2 subagents) before Gate 2; findings are advisory and Gate 2 is decided by the user, with accepted risks recorded in `design.md`.
+- `review-and-qa` records the deterministic risk-trigger result as `security.md` (`deferred`/`not_triggered`) and runs at most 2 sequential in-session review phases; deep security audits belong to the standalone `/security-audit`.
+- `/work-spec` runs independent `security-engineer` and `principal-engineer` design reviews (2 sequential in-session phases, each gated by `question` approval) before Gate 2; findings are advisory and Gate 2 is decided by the user, with accepted risks recorded in `design.md`.
 - `/review-*` commands create a plan first (`PLAN.md`) and execute step by step sequentially without subagents; review steps use cheaper Z.ai GLM Flash, and summary file review/consolidation uses higher Z.ai GLM. They are read-only for project files, write only under their output directory, and never gate `/work-ship`.
 - Never claim a check, browser action, MCP call or agent delegation that did not occur.
 - Preserve user changes and stop on ambiguous scope or stale evidence; review findings never block the work pipeline.
@@ -43,5 +43,5 @@ Apply this workflow only when the user explicitly invokes `/work-spec`, `/work-h
 - Codegraph (when installed) supplies source-confirmed impact, callers and affected tests: `rtk codegraph context`, `impact`, `affected`. Confirm graph findings in source; LSP feedback stays authoritative for edited files.
 - Playwright MCP supplies real browser evidence (`browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_console_messages`, `browser_network_requests`). Never claim a browser PASS from static reasoning.
 - Caveman is an opt-in chat skill (`/caveman`); it never changes artifact prose, gates or reports. Skills load their own frontmatter when relevant; do not pre-read skill bodies.
-- Model routing lives in each agent's frontmatter; subagent dispatch goes through the `task` tool.
+- Model routing lives in each agent's frontmatter. Commands never dispatch subagents: each phase runs in-session under the relevant agent's persona, gated by `question` approval, with context passed compactly.
 - Keep handoffs compact: slug, paths, decisions, blockers, next action.

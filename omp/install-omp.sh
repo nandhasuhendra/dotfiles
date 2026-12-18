@@ -55,7 +55,7 @@ if ! command -v gh >/dev/null 2>&1; then
 fi
 node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 20 || (major === 20 && minor >= 19) ? 0 : 1)' \
   || die 'Node.js 20.19 or newer is required. Select a supported Node version and rerun.'
-for item in config.yml mcp.json agents commands RULES.md rules templates skills; do
+for item in config.yml models.yml mcp.json agents commands RULES.md rules templates skills; do
   [[ -e "$OMP_DIR/$item" ]] || die "Missing $OMP_DIR/$item"
 done
 for template in PRD.md TECH-DOC.md HUMAN-TASK-BREAKDOWN.md TEST-PLAN.md QA-TEST-CASES.md TASK-BREAKDOWN.md; do
@@ -185,7 +185,7 @@ link_config() {
 }
 
 stage 5 'Replace configuration'
-for item in config.yml mcp.json agents commands RULES.md rules templates; do
+for item in config.yml models.yml mcp.json agents commands RULES.md rules templates; do
   link_config "$item"
 done
 for item in skills extensions; do

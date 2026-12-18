@@ -1,6 +1,6 @@
 ---
 description: Read-only reviewer for code patterns, architecture, SOLID/KISS/YAGNI, duplication, coupling and maintainability.
-mode: subagent
+mode: all
 model: zai/glm-5.3-flash#low
 steps: 35
 permissions:

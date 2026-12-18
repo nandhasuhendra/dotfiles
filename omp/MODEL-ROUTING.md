@@ -32,10 +32,10 @@ This configuration uses zai/glm-5.3-flash for cheaper step-by-step review passes
 | Agent | Role | Notes |
 | --- | --- | --- |
 | tech-lead | @doc_tier | Owns specification and technical design work. |
-| software-engineer | @execution_tier | Implements approved tasks; may dispatch only its allowed quality agents. |
+| software-engineer | @execution_tier | Implements approved tasks as the in-session implementation phase. |
 | code-reviewer | @review_tier | Independent, read-only review; executes step-by-step. |
 | qa-engineer | @qa_tier | Independent, read-only behavior verification. |
-| security-engineer | @security_tier | Explicitly dispatched for security-sensitive changes or credible risks. |
+| security-engineer | @security_tier | In-session phase for security-sensitive changes or credible risks, gated by `ask` approval. |
 | principal-engineer | @doc_tier | Independent senior design review of `/work-spec` artifacts before Gate 2 and of existing docs for `/review-docs`. |
 | pattern-reviewer | @review_tier | Read-only structural review for `/review-patterns` and `/review-all`. |
 | performance-engineer | @review_tier | Read-only performance and scalability review for `/review-performance` and `/review-all`. |
@@ -68,10 +68,10 @@ retry.fallbackOn is set to any to preserve provider-outage recovery as well as q
 1. Keep routine child-agent thinking low. Use medium only for specification/design and security workloads.
 2. Keep task.enableEffort false; task-level effort should not silently inflate model cost.
 3. Use OMP built-in commit role for commit/changelog text generation; its primary and fallback are both OpenRouter free models. Do not add a custom commit_tier alias or assume every Git operation is delegated to that model.
-4. Do not spawn agents for routine subtasks. The implementation agent may dispatch independent reviewer and QA agents after implementation.
+4. Do not spawn agents. Commands run each phase in-session under the relevant agent persona; the review and QA phases run sequentially after implementation, each gated by `ask` approval.
 5. Review changed code plus minimum surrounding context. QA executes a focused test matrix; neither agent should reread the whole repository.
 6. Pass exact artifact paths, target scope, acceptance criteria and concise handoff context. Do not copy unrelated conversation history.
-7. Keep review independent from implementation by using a different primary model. For high-risk changes, explicitly dispatch the security agent.
+7. Keep review independent from implementation by using a different primary model. For high-risk changes, run the security-engineer review phase explicitly (gated by `ask`).
 8. Security assessment is risk-triggered, not an always-on extra agent for routine low-risk changes.
 9. OpenRouter free is a cost-saving route, not a guaranteed capacity tier. Do not treat it as the only quality-critical path.
 

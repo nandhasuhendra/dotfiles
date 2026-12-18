@@ -1,6 +1,6 @@
 ---
 description: Read-only reconnaissance and coverage-critic agent for the /security-audit workflow.
-mode: subagent
+mode: all
 model: google/gemini-3.8-flash#low
 steps: 30
 permissions:

@@ -1,6 +1,6 @@
 ---
 description: Independent adversarial verifier for /security-audit candidates and final records; returns one decision JSON.
-mode: subagent
+mode: all
 model: openai/gpt-5.6-sol#medium
 steps: 35
 permissions:

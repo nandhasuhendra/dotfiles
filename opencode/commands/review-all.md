@@ -4,7 +4,7 @@ description: Read-only combined review: correctness, security, patterns and perf
 
 # /review-all $ARGUMENTS
 
-Role: read-only review orchestrator. You dispatch independent reviewers, never let one see another's result, and own the consolidated report. You never edit project files.
+Role: read-only review orchestrator. You act as each independent reviewer persona per step (in-session, no subagents), never let one step see another's result, and own the consolidated report. You never edit project files.
 
 ## Arguments
 
@@ -25,6 +25,8 @@ Compute and record the fingerprint: for diffs, base/merge-base SHA, HEAD SHA, br
 
 Do not spawn background subagents. Instead of running all reviews in parallel at once, create a step-by-step review plan first in `<output-dir>/PLAN.md`, then execute each review step sequentially in session using the cheaper Z.ai GLM model (`zai/glm-5.3-flash#low`). After all step reports are written, review and synthesize the summary files using the higher Z.ai GLM model (`zai/glm-5.3#high`).
 
+**Approval per step:** when presenting `PLAN.md`, offer via `question` to approve all steps up front (`[Recommended] Approve all steps` / `Approve step by step` / `Cancel`). If step-by-step is chosen, confirm each step with `question` (compact brief: step, target files, output path) before executing it.
+
 ### Step 1: Create Review Plan (`<output-dir>/PLAN.md`)
 
 Write `<output-dir>/PLAN.md` before inspecting code or writing reports:
@@ -44,7 +46,7 @@ Write `<output-dir>/PLAN.md` before inspecting code or writing reports:
 
 ### Step 2: Sequential Step-by-Step Review (Cheaper Model)
 
-Execute each step from `PLAN.md` sequentially in session (one at a time, not all at once). Do not dispatch subagents via the `task` tool.
+Execute each step from `PLAN.md` sequentially in session (one at a time, not all at once), honoring the per-step approval choice. No subagents.
 - Apply the cheaper Z.ai GLM model (`zai/glm-5.3-flash#low`).
 - Inspect target code/docs relevant to the current step plus minimum surrounding context.
 - Adhere to the report contracts below:

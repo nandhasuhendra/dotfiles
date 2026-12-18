@@ -11,7 +11,7 @@ Port of the [OMP workflow](../omp/README.md) to OpenCode's builtin features: sam
 | `ask` tool | builtin `question` tool | same blocking gates |
 | `mcp.json` | `mcp` block in `opencode.jsonc` | same two servers |
 | bundled skills dir | `skills/` — OpenCode loads only skill frontmatter until relevant | description-only token cost |
-| OMP `task` tool | builtin `task` subagent tool (`mode: subagent` agents) | same delegation |
+| OMP `task` tool | in-session phase execution under the relevant agent persona (`mode: all` agents), gated by `question` approval | same responsibilities |
 
 Model tiers (verify against `opencode models`; the omp `opencode-zen/...` prefixes are this harness's `opencode/...`):
 
@@ -36,7 +36,7 @@ OpenCode has no native model-fallback chain; rerun or switch the agent's `model:
 
 `/work-spec`, `/work-human`, `/work-build`, `/work-resume`, `/work-status`, `/work-ship` — semantics identical to the OMP versions (interview → Gate 1 → artifacts → validate → independent security + principal-engineer design review → Gate 2 → build → quality choice → ship). Quality reports live in `openspec/changes/<slug>/quality/` (slug targets) or `.reviews/quality/<branch>/` (branch targets) and include `review.md`, `qa.md` and, when the risk trigger fires, `security.md`. Spec-stage design reviews live in `openspec/changes/<slug>/review/security.md` and `review/engineering.md`.
 
-`/security-audit [target] [quick|standard|deep] [output-dir]` — standalone, non-gated audit of the [Cloudflare security-audit skill](https://github.com/cloudflare/security-audit-skill). This session is the parent: it owns `run-metadata.json`, `architecture.md`, `coverage-ledger.json`, `findings.json`, `REPORT.md`, `FINDINGS-DETAIL.md` and `NEEDS-VALIDATION.md`, runs both validators and dispatches three read-only subagents:
+`/security-audit [target] [quick|standard|deep] [output-dir]` — standalone, non-gated audit of the [Cloudflare security-audit skill](https://github.com/cloudflare/security-audit-skill). This session is the parent: it owns `run-metadata.json`, `architecture.md`, `coverage-ledger.json`, `findings.json`, `REPORT.md`, `FINDINGS-DETAIL.md` and `NEEDS-VALIDATION.md`, runs both validators and runs three read-only persona phases in-session (recon, hunter, verifier), each gated by `question` approval:
 
 | Agent | Responsibility |
 | --- | --- |
@@ -46,11 +46,11 @@ OpenCode has no native model-fallback chain; rerun or switch the agent's `model:
 
 Full audit mode requires an explicit audit/pen-test/full-review request; security questions stay in guidance mode. Output defaults to `~/security-audit-skill/<repo>/run-<N>` and is written inside the target only when the user selects an ignored directory. Target-controlled execution needs the OS-enforced sandbox from `SKILL.md`; otherwise decisive leads stay `needs_validation`. The vendored skill is `skills/security-audit` (symlinked from `omp/skills/security-audit`); see its `UPSTREAM.md`. Remove any project-local `.agents/skills/security-audit` so the bundled copy remains the single source.
 
-The workflow calls it automatically: `/work-build … review-and-qa` evaluates a deterministic risk trigger on the target diff and, when it fires, records `security.md` with `status: deferred` next to `review.md`/`qa.md` (trigger reasons, fingerprint, pointer to `/security-audit`) — no extra subagents are dispatched, the hard cap is 2. With no trigger it records `status: not_triggered`. Review/QA/security results are advisory evidence summarized into the change docs and human docs; they never gate `/work-ship`, and `/work-status` / `/work-resume` report missing or stale review evidence as advisory context.
+The workflow calls it automatically: `/work-build … review-and-qa` evaluates a deterministic risk trigger on the target diff and, when it fires, records `security.md` with `status: deferred` next to `review.md`/`qa.md` (trigger reasons, fingerprint, pointer to `/security-audit`) — no extra review phase runs, the hard cap is 2. With no trigger it records `status: not_triggered`. Review/QA/security results are advisory evidence summarized into the change docs and human docs; they never gate `/work-ship`, and `/work-status` / `/work-resume` report missing or stale review evidence as advisory context.
 
 `/review-docs [active|archive|specs|openspec|<slug>|<path-or-glob>] [output-dir]` applies the security + `principal-engineer` design-review contract to documents that already exist — active and archived OpenSpec changes, `openspec/specs/**/spec.md` baseline capabilities, ADRs, RFCs, threat models and runbooks. It fingerprints each unit, writes `<output-dir>/security/<unit>.md`, `<output-dir>/engineering/<unit>.md` and a consolidated `SUMMARY.md` (default `.reviews/<timestamp>-docs/`), stays read-only, and its findings are advisory input for Gate 2.
 
-`/review-security`, `/review-patterns`, `/review-performance` and `/review-all` are read-only code reviews over a branch diff, path, glob or OpenSpec slug. Instead of spawning subagents in parallel, each command creates a review plan (`PLAN.md`) first, executes review steps sequentially using cheaper Z.ai GLM Flash (`zai/glm-5.3-flash#low`), and reviews/synthesizes summary files using higher Z.ai GLM (`zai/glm-5.3#high`):
+`/review-security`, `/review-patterns`, `/review-performance` and `/review-all` are read-only code reviews over a branch diff, path, glob or OpenSpec slug. Instead of spawning subagents in parallel, each command creates a review plan (`PLAN.md`) first — offering approval of all steps up front or step-by-step via `question` — executes review steps sequentially in session using cheaper Z.ai GLM Flash (`zai/glm-5.3-flash#low`), and reviews/synthesizes summary files using higher Z.ai GLM (`zai/glm-5.3#high`):
 
 | Command | Review Step(s) | Focus |
 | --- | --- | --- |

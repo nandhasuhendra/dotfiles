@@ -33,7 +33,7 @@ modelRoles:
   qa_tier: zai/glm-5.3-flash:low
   security_tier: zai/glm-5.3-flash:max
   commit: openrouter/nvidia/nemotron-3.5-lightning:free
-  default: zai/glm-5.3-flash:high
+  default: zai/glm-5.3-flash
 retry:
   modelFallback: true
   fallbackOn: any

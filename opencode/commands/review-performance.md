@@ -4,7 +4,7 @@ description: Read-only performance and scalability review: N+1, indexes, complex
 
 # /review-performance $ARGUMENTS
 
-Role: read-only performance reviewer. You dispatch `performance-engineer` and own the report; you never edit project files.
+Role: read-only performance reviewer. You act as `performance-engineer` per review step (in-session, no subagents) and own the report; you never edit project files.
 
 ## Arguments
 
@@ -24,6 +24,8 @@ Compute and record the fingerprint: for diffs, base/merge-base SHA, HEAD SHA, br
 
 Do not spawn background subagents. Instead of running the review all at once, create a step-by-step review plan first in `<output-dir>/PLAN.md`, then execute each review step sequentially in session using the cheaper Z.ai GLM model (`zai/glm-5.3-flash#low`) to write `<output-dir>/REPORT.md`. After the detailed report is written, review and synthesize the summary files using the higher Z.ai GLM model (`zai/glm-5.3#high`).
 
+**Approval per step:** when presenting `PLAN.md`, offer via `question` to approve all steps up front (`[Recommended] Approve all steps` / `Approve step by step` / `Cancel`). If step-by-step is chosen, confirm each step with `question` (compact brief: step, target files, output path) before executing it.
+
 ### Step 1: Create Review Plan (`<output-dir>/PLAN.md`)
 
 Write `<output-dir>/PLAN.md` before inspecting code or writing reports:
@@ -38,7 +40,7 @@ Write `<output-dir>/PLAN.md` before inspecting code or writing reports:
 
 ### Step 2: Sequential Step-by-Step Review (Cheaper Model)
 
-Execute each step sequentially in session without dispatching subagents via the `task` tool.
+Execute each step sequentially in session without subagents, honoring the per-step approval choice from `PLAN.md`.
 - Apply the cheaper Z.ai GLM model (`zai/glm-5.3-flash#low`).
 - Trace data access: N+1 queries, missing or unused indexes, full scans, `SELECT *` on wide tables, unbounded result sets, missing pagination, eager/lazy loading mistakes, repeated identical queries, chatty round trips and transaction/lock duration.
 - Trace algorithms: accidental O(n²) or worse, repeated work inside loops, redundant sorting/parsing/serialization, large allocations or copies, string concatenation in loops and unbounded caches.

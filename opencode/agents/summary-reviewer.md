@@ -1,6 +1,6 @@
 ---
 description: Senior reviewer for synthesizing, deduplicating and finalizing review summary files and verdicts using the higher model.
-mode: subagent
+mode: all
 model: zai/glm-5.3#high
 steps: 35
 permissions:

@@ -26,6 +26,8 @@ For each unit record the identifier, stage (`active`, `archive`, `spec`, `doc`),
 
 Do not spawn background subagents. Instead of running all unit reviews in parallel at once, create a step-by-step review plan first in `<output-dir>/PLAN.md`, then execute each review step sequentially in session using the cheaper Z.ai GLM model (`zai/glm-5.3-flash#low`) to write unit reports. After all unit reports are written, review and synthesize the summary files using the higher Z.ai GLM model (`zai/glm-5.3#high`).
 
+**Approval per step:** when presenting `PLAN.md`, offer via `question` to approve all steps up front (`[Recommended] Approve all steps` / `Approve step by step` / `Cancel`). If step-by-step is chosen, confirm each step with `question` (compact brief: step, target documents, output paths) before executing it.
+
 ### Step 1: Create Review Plan (`<output-dir>/PLAN.md`)
 
 Write `<output-dir>/PLAN.md` before inspecting documents:
@@ -38,7 +40,7 @@ Write `<output-dir>/PLAN.md` before inspecting documents:
 
 ### Step 2: Sequential Step-by-Step Review (Cheaper Model)
 
-Execute unit reviews sequentially in session without dispatching subagents via the `task` tool.
+Execute unit reviews sequentially in session without subagents, honoring the per-step approval choice from `PLAN.md`.
 - Apply the cheaper Z.ai GLM model (`zai/glm-5.3-flash#low`).
 - Review each unit's documents independently for security and engineering concerns according to the focus areas below.
 - Write `<output-dir>/security/<unit>.md` and `<output-dir>/engineering/<unit>.md`. Each follows the `/work-spec` Phase 3 contract:

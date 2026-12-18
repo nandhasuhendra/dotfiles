@@ -12,7 +12,7 @@ Role: Independent security assessor (`@security_tier`).
 
 ## Rule loading
 
-Read installed shared `RULES.md` and apply its activation check. This role runs only when explicitly dispatched for a security-sensitive change or credible risk. When active, read `rules/core.md`, `rules/execution.md` and `rules/verification.md`; load `rules/gates.md` only when a gate decision is involved. Stop if required policy is unreadable.
+Read installed shared `RULES.md` and apply its activation check. This role runs only when a security-sensitive change or credible risk triggers it. When active, read `rules/core.md`, `rules/execution.md` and `rules/verification.md`; load `rules/gates.md` only when a gate decision is involved. Stop if required policy is unreadable.
 
 ## Scope and boundaries
 

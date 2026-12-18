@@ -26,7 +26,7 @@ This skill is agent-neutral:
 - **`general` agent** is a delegated agent for broad investigation and bounded local execution.
 - **`subagent_type:`** in a heading names which of these two delegated agent roles runs that work.
 
-Use equivalent platform capabilities while preserving role, write-isolation, prompt, and independence boundaries.
+Use equivalent platform capabilities while preserving role, write-isolation, prompt, and independence boundaries. In this port, no subagents are dispatched: where the skill text says Task tool, worker, or `subagent_type:`, run that work as a sequential in-session phase under the matching persona, gated by `ask_question` approval, starting from a clean slate with only the context its prompt contract allows (compacted to key facts and file paths).
 
 ## Universal execution safety
 

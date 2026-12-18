@@ -4,7 +4,7 @@ Custom agents and slash commands for a six-command engineering workflow: **spec 
 
 ## Explicit opt-in and scope
 
-The workflow activates only for an explicit `/work-spec`, `/work-human`, `/work-build`, `/work-resume`, `/work-status` or `/work-ship` command, an explicit request to use this workflow, or an explicit request for a custom agent. Ordinary questions, unrelated work, repository presence, path/tool mentions and internal helper dispatch do not activate it. `/work-status` is read-only and does not start planning.
+The workflow activates only for an explicit `/work-spec`, `/work-human`, `/work-build`, `/work-resume`, `/work-status` or `/work-ship` command, an explicit request to use this workflow, or an explicit request for a custom agent. Ordinary questions, unrelated work, repository presence, path/tool mentions and internal helper phases do not activate it. `/work-status` is read-only and does not start planning.
 
 Activation belongs to the requested operation, not the entire session. Explicit invocation is not approval and cannot bypass an active change's gates. See [RULES.md](RULES.md) and the [gate rules](rules/gates.md).
 
@@ -49,11 +49,11 @@ Bypassing a gate, or treating an explicit command invocation as approval, is pro
 | security-audit-hunter | Read-only coverage-led vulnerability hunter (`@security_tier`). |
 | security-audit-verifier | Independent adversarial candidate and record verifier (`@security_tier`). |
 
-File-based commands run in the active parent session; `task.agentModelOverrides` routes only spawned agents. `/work-spec` and `/work-human` delegate planning to `tech-lead`, `/work-build` delegates implementation to `software-engineer`, and bounded mechanical work may use `sonic` when delegation saves more than it costs.
+File-based commands run in the active parent session. Commands never dispatch subagents: each phase runs in-session under the relevant agent's persona, gated by `ask` approval, with context passed compactly. Model tiers (`@doc_tier`, `@execution_tier`, `@security_tier`, `@human_tier`, `@review_tier`, `@summary_tier`) apply to the in-session phase that carries them.
 
 ## Security audit
 
-`/security-audit [target] [quick|standard|deep] [output-dir]` runs the vendored [Cloudflare security-audit skill](https://github.com/cloudflare/security-audit-skill) as an explicit, non-gated workflow. The parent session owns `run-metadata.json`, `architecture.md`, `coverage-ledger.json`, `findings.json`, `REPORT.md`, `FINDINGS-DETAIL.md` and `NEEDS-VALIDATION.md`; workers are fresh, context-isolated subagents:
+`/security-audit [target] [quick|standard|deep] [output-dir]` runs the vendored [Cloudflare security-audit skill](https://github.com/cloudflare/security-audit-skill) as an explicit, non-gated workflow. The parent session owns `run-metadata.json`, `architecture.md`, `coverage-ledger.json`, `findings.json`, `REPORT.md`, `FINDINGS-DETAIL.md` and `NEEDS-VALIDATION.md`; phases run sequentially in-session under the relevant agent persona, each gated by `ask` approval:
 
 | Agent | Responsibility |
 | --- | --- |
@@ -106,13 +106,13 @@ bash omp/install-omp.sh
 
 Requires Linux or macOS, Node.js **20.19+**, npm, OMP, Git, curl and tar already on PATH. The installer installs missing workflow dependencies, verifies them, then replaces configuration. It never invokes `sudo` or edits your shell profile.
 
-Configuration goes into `${PI_CODING_AGENT_DIR:-$HOME/.omp/agent}`. Existing `config.yml`, `mcp.json`, `agents/`, `commands/`, `RULES.md`, `rules/` and `templates/` are moved to timestamped backups and replaced with current source links. Matching links remain unchanged. The bundled `skills/caveman/` and `skills/hallmark/` are required and linked; optional `extensions/` is linked only if present.
+Configuration goes into `${PI_CODING_AGENT_DIR:-$HOME/.omp/agent}`. Existing `config.yml`, `models.yml`, `mcp.json`, `agents/`, `commands/`, `RULES.md`, `rules/` and `templates/` are moved to timestamped backups and replaced with current source links. Matching links remain unchanged. The bundled `skills/caveman/` and `skills/hallmark/` are required and linked; optional `extensions/` is linked only if present.
 
 CLI packages go into `${NPM_CONFIG_PREFIX:-$HOME/.local}`; keep its `bin/` directory first on PATH when starting OMP. The installer prints the exact shell command. Chromium uses Playwright's managed browser cache; Ponytail uses OMP's user plugin store.
 
 Start a new OMP session after installation. Shared `RULES.md` and `rules/*.md` resolve under `${PI_CODING_AGENT_DIR:-$HOME/.omp/agent}`, not the working directory.
 
-`omp/config.yml` is the single source of truth for role assignments and provider fallback chains. The adaptive role map is documented in [MODEL-ROUTING.md](MODEL-ROUTING.md). Verify model selectors against the installed catalog with `omp models --kind chat`; provider availability and quota can change.
+`omp/config.yml` is the single source of truth for role assignments and provider fallback chains. Custom providers and models live in [models.yml](models.yml); the Aria Router entry reads its key at runtime from `~/.omp/agent/ariaseta.key` (mode 600), so no secret is committed. Create that file with the key before starting a session. The adaptive role map is documented in [MODEL-ROUTING.md](MODEL-ROUTING.md). Verify model selectors against the installed catalog with `omp models --kind chat`; provider availability and quota can change.
 
 ## Dependencies
 

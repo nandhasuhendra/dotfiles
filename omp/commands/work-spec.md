@@ -4,14 +4,19 @@ description: Unify discovery, interview, critique, and OpenSpec specification.
 
 # /work-spec <feature-requirements>
 
-Orchestrator: main session. Delegate substantive repository analysis, critique and specification authoring to the `tech-lead` agent through OMP's native `task` tool (`@doc_tier`). The main session owns all user-facing questions and approval gates through the built-in `ask` tool.
+Orchestrator: main session. Every phase runs **in-session — never dispatch subagents** (no OMP `task` tool). Adopt the persona of the relevant agent per phase (`tech-lead`, `security-engineer`, `principal-engineer`; model tiers like `@doc_tier` apply to the phase). The main session owns all user-facing questions and approval gates through the built-in `ask` tool.
+
+**Phase execution rules (no subagents):**
+- Before each phase, present a compact phase brief (role, objective, inputs) and get approval via `ask`: `[Recommended] Run <phase>` / `Skip` / `Cancel`. A command invocation is not approval.
+- Give each phase only the context it needs (scope, fingerprint, confirmed requirements, file paths). If context is too long, compact it first — key facts only, refer to files by path instead of pasting them.
+- Phases run sequentially, never in parallel; never claim parallelism.
 Rules: load `rules/core.md`, `rules/planning.md` and `rules/gates.md` before acting.
 
 CRITICAL: Use OMP's built-in `ask` tool for every clarification and gate. Never ask questions as plain chat text.
 
 ## PHASE 1 — Interview & Gate 1 (no file changes)
 
-1. **Gap analysis:** dispatch `tech-lead` with a read-only task to inspect relevant code and context; return only material ambiguities, architecture risks, dependencies and failure modes. Scale depth to change risk. The main session synthesizes the result and asks the user; do not ask from the subagent.
+1. **Gap analysis:** as `tech-lead` (read-only), inspect relevant code and context in-session; scale depth to change risk. Record only material ambiguities, architecture risks, dependencies and failure modes, then synthesize and ask the user.
 2. **Ask:** ask only questions whose answers can change requirements, scope, architecture or acceptance. Prefer one batched set of high-leverage questions with options, a recommendation and "Other". Skip the interview when context is sufficient; never repeat answered questions.
 3. **Alignment Summary** in chat:
    - Problem statement and target
@@ -26,9 +31,9 @@ CRITICAL: Use OMP's built-in `ask` tool for every clarification and gate. Never 
 
 Proceed only on the first option.
 
-## PHASE 2 — OpenSpec Synthesis (after Gate 1)
+## PHASE 2 — OpenSpec Synthesis (after Gate 1; approve via `ask` first)
 
-Dispatch `tech-lead` to create `openspec/changes/<slug>/` and write the four files below. The main session supplies the confirmed requirements, checks the returned paths and validates the result; do not duplicate the design work in the parent session.
+As `tech-lead`, create `openspec/changes/<slug>/` and write the four files below, using the confirmed requirements as your context. The main session checks the resulting paths and validates the result; do not duplicate the design work elsewhere.
 
 1. **`.openspec.yaml`** — schema marker for the streamlined three-artifact flow:
    ```yaml
@@ -63,9 +68,9 @@ Validate before the gate: `rtk openspec validate <slug>`. Fix errors; explain an
 
 ## PHASE 3 — Independent design review (before Gate 2)
 
-After synthesis and `openspec validate`, dispatch two fresh read-only reviewers in parallel through the `task` tool: `security-engineer` and `principal-engineer`. Neither wrote the documents. They review `proposal.md`, `design.md` and `tasks.md` against the confirmed requirements, never an implementation.
+After synthesis and `openspec validate`, run two independent, sequential in-session review phases — first as `security-engineer`, then as `principal-engineer` — each gated by `ask` approval. Neither review phase may read the other's report. They review `proposal.md`, `design.md` and `tasks.md` against the confirmed requirements, never an implementation.
 
-Compute the artifact fingerprint first: `sha256sum proposal.md design.md tasks.md` inside `openspec/changes/<slug>/`, in that fixed order, and pass the resulting hash to both reviewers. Reports go to `openspec/changes/<slug>/review/security.md` and `openspec/changes/<slug>/review/engineering.md`; each reviewer writes only its own report and includes:
+Compute the artifact fingerprint first: `sha256sum proposal.md design.md tasks.md` inside `openspec/changes/<slug>/`, in that fixed order, and pass the resulting hash to both review phases. Reports go to `openspec/changes/<slug>/review/security.md` and `openspec/changes/<slug>/review/engineering.md`; each review phase writes only its own report and includes:
 
 - `Status: PASS | CHANGES_REQUESTED | BLOCKED`, the change slug and the artifact fingerprint.
 - Findings with stable IDs (`SEC-SPEC-nnn`, `ENG-SPEC-nnn`), severity P0–P3 (P0/P1 surfaced prominently; advisory), the affected requirement or design section, the concrete consequence or attack path, the smallest suggested design change and the acceptance/verification case.
@@ -78,7 +83,7 @@ Compute the artifact fingerprint first: `sha256sum proposal.md design.md tasks.m
 **Gate 2 entry rules:**
 
 - Both reviewer reports and their findings are advisory input for the user, never a hard gate.
-- `CHANGES_REQUESTED` with any P0/P1 item → offer (do not force) a `tech-lead` revision pass, then re-run only the reviewer that raised the item with a fresh agent. Do not edit the review reports yourself.
+- `CHANGES_REQUESTED` with any P0/P1 item → offer (do not force) a `tech-lead` revision phase (in-session, gated by `ask`), then re-run only the review phase that raised the item, freshly and independently. Do not edit the review reports yourself.
 - `BLOCKED`, missing or stale review evidence → disclose it at Gate 2 and let the user decide; never fabricate or silently wait.
 - Any P0/P1 risk the user explicitly accepts through `ask` is recorded with rationale in `design.md` §Risks / Trade-offs.
 

@@ -4,7 +4,7 @@ description: Read-only security review of a branch diff, files or directory. Fas
 
 # /review-security $ARGUMENTS
 
-Role: read-only security reviewer. You dispatch `security-engineer` and own the report; you never edit project files, tests or configs.
+Role: read-only security reviewer. You act as `security-engineer` per review step (in-session, no subagents) and own the report; you never edit project files, tests or configs.
 
 ## Arguments
 
@@ -24,6 +24,8 @@ Compute and record the fingerprint: for diffs, base/merge-base SHA, HEAD SHA, br
 
 Do not spawn background subagents. Instead of running the review all at once, create a step-by-step review plan first in `<output-dir>/PLAN.md`, then execute each review step sequentially in session using the cheaper Z.ai GLM model (`zai/glm-5.3-flash#low`) to write `<output-dir>/REPORT.md`. After the detailed report is written, review and synthesize the summary files using the higher Z.ai GLM model (`zai/glm-5.3#high`).
 
+**Approval per step:** when presenting `PLAN.md`, offer via `question` to approve all steps up front (`[Recommended] Approve all steps` / `Approve step by step` / `Cancel`). If step-by-step is chosen, confirm each step with `question` (compact brief: step, target files, output path) before executing it.
+
 ### Step 1: Create Review Plan (`<output-dir>/PLAN.md`)
 
 Write `<output-dir>/PLAN.md` before inspecting code or writing reports:
@@ -38,7 +40,7 @@ Write `<output-dir>/PLAN.md` before inspecting code or writing reports:
 
 ### Step 2: Sequential Step-by-Step Review (Cheaper Model)
 
-Execute each step sequentially in session without dispatching subagents via the `task` tool.
+Execute each step sequentially in session without subagents, honoring the per-step approval choice from `PLAN.md`.
 - Apply the cheaper Z.ai GLM model (`zai/glm-5.3-flash#low`).
 - Trace each candidate: lower-trust principal, input or action, intended control, reachable path, and the concrete impact. Cite `file:line`.
 - Check trust boundaries and entry points; authentication, authorization and tenant/object scoping; input validation; SQL/NoSQL, OS command, template and deserialization injection; RCE vectors (eval/dynamic code, unsafe deserialization, shell execution, template evaluation, plugin loading, user-controlled file writes); XSS and output encoding/CSP; session/CSRF/cookies/CORS/TLS; secrets and cryptography; SSRF and URL fetch; uploads, path traversal and archive extraction; rate limiting and resource exhaustion; error/log leakage; dependency risk; LLM prompt injection and tool authorization.

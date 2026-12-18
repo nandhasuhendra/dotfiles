@@ -4,7 +4,7 @@ description: Implement approved tasks or run targeted quality actions.
 
 # /work-build [slug] [action]
 
-Orchestrator: main session. Delegate implementation to the `software-engineer` custom agent through OMP's native `task` tool (`@execution_tier`); its spawn allowlist permits only the two quality agents. The main session retains user interaction, approval gates, coordination and final verification.
+Orchestrator: main session. Every phase runs **in-session — never dispatch subagents** (no OMP `task` tool); adopt the relevant agent persona per phase (`software-engineer`, `code-reviewer`, `qa-engineer`; model tiers like `@execution_tier` apply to the phase). The main session retains user interaction, approval gates, coordination and final verification. Approve each phase via `ask` before it starts (compact phase brief: role, objective, inputs).
 Rules: load `rules/core.md`, `rules/gates.md`, `rules/execution.md`, `rules/verification.md` and `rules/review.md` before acting.
 
 ## Parse arguments
@@ -40,25 +40,24 @@ Without a slug:
 4. Set the report directory to `.reviews/quality/<sanitized-current-branch>/`. Create it if needed. This is local branch-scoped evidence, not an OpenSpec change.
 
 For both forms:
-- Inspect `git status --short --untracked-files=all`, the target diff, changed paths and relevant tests before dispatch.
+- Inspect `git status --short --untracked-files=all`, the target diff, changed paths and relevant tests before the first review phase.
 - Exclude the report directory itself from target diff/fingerprints to prevent self-invalidating evidence.
-- Capture a stable fingerprint containing base ref and merge-base SHA (when applicable), HEAD SHA, branch diff hash, working-tree diff hash, hashes of untracked files outside the report directory, filtered status and diff stat. Give the exact same target and fingerprint procedure to every agent.
+- Capture a stable fingerprint containing base ref and merge-base SHA (when applicable), HEAD SHA, branch diff hash, working-tree diff hash, hashes of untracked files outside the report directory, filtered status and diff stat. Give the exact same target and fingerprint procedure to every review phase.
 - If there are no meaningful code changes, report BLOCKED/NOTHING_TO_REVIEW rather than claiming PASS.
 - Scope regression tests with `rtk codegraph affected <changed files>` when available; graph output guides selection but is not test evidence.
-- Create the report directory before dispatch. Agents may write only their own report there.
+- Create the report directory before the first review phase. Review phases may write only their own report there.
 
 ## Action: review-and-qa
 
-1. Invoke OMP's `task` tool once with a single batched call using shared `context` and two `tasks` entries, each with `agent`, `task` and `solutionSpace`. Assign `code-reviewer` to inspect the target diff and `qa-engineer` to execute behavior tests. Do not invoke them sequentially. Hard cap: review actions dispatch at most 2 subagents total — never a third reviewer for the same action.
-2. Give both agents the exact target scope, base ref, diff, fingerprint and report paths. Supply OpenSpec artifacts when available; otherwise identify the PR description, commit context, existing docs and tests as the available requirements.
-3. Code reviewer inspects implementation risks; QA validates behavior. Both are read-only and blocking; wait for both results.
+1. Run two sequential in-session review phases — first as `code-reviewer` (implementation risks → `review.md`), then as `qa-engineer` (behavior tests → `qa.md`) — each gated by `ask` approval. Hard cap: review actions run at most 2 review phases total — never a third reviewer for the same action.
+2. Give each phase the exact target scope, base ref, diff path, fingerprint and report path it needs (compact context; reference files by path). Supply OpenSpec artifacts when available; otherwise identify the PR description, commit context, existing docs and tests as the available requirements.
+3. Code reviewer phase inspects implementation risks; QA phase validates behavior. Both are read-only and blocking; complete one before starting the next.
 4. Reports: `review.md` and `qa.md` in the resolved report directory.
 5. Aggregate findings. If either result is FAIL, report actionable findings and stop; do not silently edit code in this quality-only action. The user can fix issues and rerun the action. If either is BLOCKED, report the blocker; never downgrade it to PASS.
-6. If OMP's task tool, an agent or parallel execution is unavailable, report BLOCKED. Never claim parallel execution if it did not occur.
 
 ## Action: qa-only
 
-1. Invoke only `qa-engineer`; do not spawn `code-reviewer`.
+1. Run only the `qa-engineer` review phase; do not run `code-reviewer`.
 2. Supply the same resolved target, base, fingerprint and report path rules as above.
 3. QA derives scenarios from OpenSpec acceptance criteria when available. Without OpenSpec, use available PR description, commit context, docs and existing tests. If expected behavior cannot be established sufficiently, ask one focused clarification or report BLOCKED.
 4. Write only `qa.md` in the resolved report directory. QA remains read-only and must not edit code or tests.
@@ -69,15 +68,15 @@ For both forms:
 
 Evaluate the deterministic risk trigger on the target diff (authentication/session/identity, authorization/tenant scoping, secrets/crypto, untrusted input reaching sinks, HTTP/proxy/TLS framing, dependency/CI/container/IaC manifests, filesystem/IPC/plugin/subprocess boundaries, LLM tool boundaries, or user-data migrations/exports/deletions; also when `review.md` or `qa.md` flags a security-relevant concern).
 
-- Trigger fires → do NOT spawn additional subagents (hard cap: 2). Write `security.md` in the report directory with `status: deferred`, the trigger reasons, the fingerprint and a pointer to `/security-audit` as the standalone deep audit. Summarize the deferred state in the review-and-qa result.
+- Trigger fires → do NOT run additional review phases (hard cap: 2). Write `security.md` in the report directory with `status: deferred`, the trigger reasons, the fingerprint and a pointer to `/security-audit` as the standalone deep audit. Summarize the deferred state in the review-and-qa result.
 - No trigger → write `security.md` with `status: not_triggered`, the fingerprint and the evaluated trigger set.
 
-Review/QA/security results are advisory input for the user, never a ship gate (see Completion). The audit and both agents never edit project files, tests or OpenSpec artifacts.
+Review/QA/security results are advisory input for the user, never a ship gate (see Completion). The audit and both review phases never edit project files, tests or OpenSpec artifacts.
 
 ## Normal implementation workflow
 
 1. Resolve the slug from the argument or ask the user if absent; never infer an arbitrary change. Read `openspec/changes/<slug>/tasks.md` and `design.md`. Require Gate 2 `Approved` in the current session. If approval is unavailable (including a new/resumed session), re-confirm through `ask` before any application edit; never infer it from files or task checkboxes.
-2. Execute one discrete subtask at a time. Before editing, confirm its declared target files and use Codegraph (`rtk codegraph impact <symbol>` / `affected <files...>`) when available to confirm callers and affected tests; verify findings in source.
+2. Execute one discrete subtask at a time as `software-engineer`, each gated by `ask` approval with a compact brief (task ID, declared files, verify criteria). Before editing, confirm its declared target files and use Codegraph (`rtk codegraph impact <symbol>` / `affected <files...>`) when available to confirm callers and affected tests; verify findings in source.
 3. **Blast radius:** modify only the declared application target files; everything else is READ-ONLY.
 4. **Dependencies:** install only packages approved in `design.md`, using the canonical package manager, and update the matching lockfile.
 5. **Verify:** run the narrow relevant test, linter or typecheck through RTK. For browser/UI subtasks, exercise the changed flow with Playwright MCP and record observed results. Preserve exit codes and raw failures.
@@ -87,10 +86,10 @@ Review/QA/security results are advisory input for the user, never a ship gate (s
 
 ## Post-build quality choice
 
-After implementation and focused checks are complete, use OMP's built-in `ask` tool to ask the user whether to run parallel AI review + QA or handle review manually. Never choose automatically based on diff size or perceived simplicity.
+After implementation and focused checks are complete, use OMP's built-in `ask` tool to ask the user whether to run in-session AI review + QA or handle review manually. Never choose automatically based on diff size or perceived simplicity.
 
-- Parallel AI review + QA: run the two agents using the same parallel procedure in `review-and-qa`.
-- Human review: skip both agents, report `HUMAN_REVIEW_PENDING`, summarize the diff/checks and stop. `/work-ship` must obtain fresh explicit confirmation that the user reviewed the current diff and verified behavior/acceptance criteria.
+- In-session AI review + QA: run the two sequential review phases using the same procedure in `review-and-qa`.
+- Human review: skip both review phases, report `HUMAN_REVIEW_PENDING`, summarize the diff/checks and stop. `/work-ship` must obtain fresh explicit confirmation that the user reviewed the current diff and verified behavior/acceptance criteria.
 
 ## Completion
 

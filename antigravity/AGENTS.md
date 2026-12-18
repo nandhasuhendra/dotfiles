@@ -9,7 +9,8 @@ This is an opt-in workflow port. Do not activate it for ordinary questions, unre
 - Asking a question or invoking a skill is not approval. For each approval gate, call `ask_question` with the decision and options, then STOP. Continue only after the user explicitly replies with the approving choice in the current conversation. Never infer approval from files, prior sessions, task checkboxes, or agent output.
 - No application implementation before explicit Gate 2 approval in the current conversation.
 - Quality-only reviews and QA are read-only for application source, tests, and specifications. Reports may be written only to their designated output directory.
-- Reviewers must not see other reviewers' conclusions before completing their own work. Use fresh subagent sessions where available; if independence cannot be established, disclose it and mark the gate BLOCKED.
+- Reviewers must not see other reviewers' conclusions before completing their own work. Reviews run as sequential in-session phases started from a clean slate (no prior findings in context); if independence cannot be established, disclose it and mark the gate BLOCKED.
+- No subagents: commands never dispatch subagents (`invoke_subagent` or the `task` tool). Each phase runs in-session under the relevant agent's persona, gated by `ask_question` approval, with context passed compactly (summarize when long; refer to files by path).
 - Fingerprint the exact reviewed artifacts/diff. Any change after review invalidates the evidence and requires rerun.
 - Preserve user changes. Stop on ambiguous scope, missing evidence, stale fingerprints, failed gates, or unavailable required tools.
 - Never claim tests, browser actions, MCP calls, delegation, sandboxing, or verification that did not actually occur.

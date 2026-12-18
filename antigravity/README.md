@@ -12,7 +12,7 @@ This is a standalone, opt-in engineering workflow for Google's Antigravity CLI. 
 | OMP MCP config | Antigravity `mcp_config.json` (Context7 + Playwright) |
 | Installer | `install-antigravity.sh` |
 | OMP native `ask` | Built-in `ask_question` tool across `/work-*` and `/review-*`, with explicit stop-and-wait on gates |
-| OMP native `task` | Antigravity custom subagents via `invoke_subagent`; independence must be checked |
+| OMP native `task` | In-session phase execution under the relevant agent persona; per-phase `ask_question` approval; independence checked via clean-slate phase starts |
 | OMP model roles/fallback | Not ported as provider routing; choose Antigravity model/effort per session or agent |
 
 ## Install
@@ -54,7 +54,7 @@ The complete Cloudflare `security-audit` skill, companion prompts, JSON schema, 
 ## Important parity gaps
 
 1. OMP's `ask` is a native blocking gate. Antigravity skills instead instruct the primary agent to ask in chat and stop. Approval is not machine-enforced or cryptographically session-bound.
-2. Antigravity's subagent tool names, scheduling and parallel behavior depend on the installed CLI version. Verify each delegation in the transcript; never claim delegation that did not happen.
+2. Commands never dispatch subagents. Verify each in-session phase in the transcript; never claim a phase or its results that did not happen.
 3. OMP's `compaction.thresholdTokens: 60000` has no confirmed equivalent CLI setting. Antigravity handles context compaction internally; preserve durable state in files and compact at milestones.
 4. OMP provider modelRoles and retry fallback chains do not map to Antigravity. This port uses the active Antigravity model selected by the user.
 5. Deep security audit execution requires an OS-enforced sandbox. If one is unavailable, source inspection may continue but target-controlled code must not be executed and findings remain `needs_validation`.

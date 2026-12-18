@@ -1,6 +1,6 @@
 ---
 description: Read-only coverage-led vulnerability hunter for the /security-audit workflow; returns one structured JSON result.
-mode: subagent
+mode: all
 model: openai/gpt-5.6-sol#medium
 steps: 40
 permissions:

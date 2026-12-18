@@ -8,7 +8,7 @@
 | Context7 MCP | Ported | Remote Streamable HTTP endpoint. |
 | Playwright MCP | Ported | Local stdio via npx; first use may download browser assets. |
 | Gate 1 / Gate 2 | Built-in `ask_question` tool | Uses Antigravity's native `ask_question` tool for all clarifying questions and approval gates, with explicit stop-and-wait. |
-| Native task batching | Partial | Use `invoke_subagent`; verify independent sessions and parallel execution from actual transcript. |
+| Native task batching | Replaced | Run phases sequentially in-session under the relevant agent persona, each gated by `ask_question` approval; no subagents. |
 | Diff fingerprinting | Ported procedurally | Shell `sha256sum`/Git commands; reports store the fingerprint. |
 | Stale evidence invalidation | Ported procedurally | Recompute before ship; stale advisory evidence is disclosed with its fingerprint. |
 | Read-only reviewers | Prompt-enforced | Do not claim OS/tool-level write protection unless permissions actually enforce it. |
