@@ -5,7 +5,9 @@
   // defaults, so long build/review sessions stay cheap without losing decisions.
   "compaction": {
     "auto": true,
-    "keep": { "tokens": 12000 },
+    "keep": {
+      "tokens": 12000
+    },
     "buffer": "20%"
   },
   "mcp": {
@@ -25,6 +27,35 @@
         "--no-sandbox"
       ],
       "enabled": true
+    }
+  },
+  "providers": {
+    "aria-router": {
+      "name": "Aria Router",
+      "env": [
+        "ARIA_ROUTER_API_KEY"
+      ],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://router.ariaseta.com/v1",
+        "apiKey": "sk-5bd9ZLw8CXBa0nPM0Ntx7FnZCq53rlnYPj1G1grQVdSR01Xh"
+      },
+      "models": {
+        "glm-5.3-flash": {
+          "name": "glm-5.3-flash",
+          "limit": {
+            "context": 1000000,
+            "output": 32000
+          }
+        },
+        "deepseek-v4.1-flash-1017": {
+          "name": "deepseek-v4.1-flash-1017",
+          "limit": {
+            "context": 600000,
+            "output": 32000
+          }
+        }
+      }
     }
   }
 }
