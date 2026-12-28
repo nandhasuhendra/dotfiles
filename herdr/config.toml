@@ -1,23 +1,46 @@
 onboarding = false
 
+# T3 Code-inspired dark palette: near-black sidebar (#000), canvas/terminal
+# (#0a0a0a), raised surfaces (#111), subtle borders (#191919), primary blue
+# (#346bf1), emerald success, amber warning, and red error.
 [theme]
-name = "catppuccin-latte"
+name = "one-dark"
 auto_switch = false
 
 [theme.custom]
-accent = "#bd93f9"
+accent = "#346bf1"
+panel_bg = "#0a0a0a"
+sidebar_bg = "#000000"
+active_row_bg = "#1a1b1b"
+selection_bg = "#141414"
+surface0 = "#111111"
+surface1 = "#1e1e1e"
+surface_dim = "#191919"
+overlay0 = "#818181"
+overlay1 = "#a3a3a3"
+text = "#f5f5f5"
+subtext0 = "#f1f3f7"
+mauve = "#7c8cf8"
+green = "#00d492"
+yellow = "#51a2ff"
+red = "#ff6467"
+blue = "#51a2ff"
+teal = "#00d492"
+peach = "#ffb900"
 
 [ui]
-sidebar_width = 22
-sidebar_min_width = 16
-sidebar_max_width = 28
+sidebar_width = 30
+sidebar_min_width = 22
+sidebar_max_width = 40
 sidebar_collapsed_mode = "compact"
-hide_tab_bar_when_single_tab = false
+hide_tab_bar_when_single_tab = true
 pane_outer_borders = false
 pane_scrollbars = false
 pane_gaps = false
+pane_borders = "auto"
 show_agent_labels_on_pane_borders = true
-status_indicators = "symbols"
+status_indicators = "dots"
+agent_panel_sort = "spaces"
 tab_bar_position = "top"
 tab_bar_right_separator = "  "
 tab_bar_right = [
@@ -38,26 +61,34 @@ position = "bottom-right"
 enabled = true
 position = "bottom-center"
 
+# Spaces = projects/worktrees: workspace title on top, branch/git status below.
 [ui.sidebar.spaces]
 row_gap = 0
 rows = [
-  ["state_icon", { token = "workspace", fg = "#bd93f9", bold = true }],
-  [{ token = "branch", fg = "#6272a4" }, "git_status"],
+  ["state_icon", { token = "workspace", fg = "#f1f3f7", bold = true }],
+  [{ token = "branch", fg = "#7c8cf8" }, "git_status"],
 ]
 
+# Agents = conversations, grouped by workspace via agent_panel_sort = "spaces".
+# Line 1 is the conversation title; line 2 carries workspace, agent, and
+# remote machine context ("Local" is hidden so remote machines stand out).
 [ui.sidebar.agents]
 row_gap = 0
 rows = [
-  ["state_icon", { token = "workspace", fg = "#bd93f9", bold = true }, { token = "tab", fg = "#6272a4" }],
-  [{ token = "agent", fg = "#ff79c6", bold = true }],
-  [{ token = "$subagent_1", fg = "#50fa7b" }],
-  [{ token = "$subagent_2", fg = "#50fa7b" }],
-  [{ token = "$subagent_3", fg = "#50fa7b" }],
-  [{ token = "$subagent_4", fg = "#50fa7b" }],
-  [{ token = "$subagent_5", fg = "#50fa7b" }],
-  [{ token = "$subagent_6", fg = "#50fa7b" }],
-  [{ token = "$subagent_7", fg = "#50fa7b" }],
-  [{ token = "$subagent_8", fg = "#50fa7b" }],
+  ["state_icon", { token = "terminal_title_stripped", fg = "#f1f3f7", bold = true }],
+  [
+    { token = "workspace", fg = "#a3a3a3" },
+    { token = "agent", fg = "#818181" },
+    { token = "machine", fg = "#51a2ff", bold = true, rules = [{ equals = "Local", hide = true }] },
+  ],
+  [{ token = "$subagent_1", fg = "#00d492" }],
+  [{ token = "$subagent_2", fg = "#00d492" }],
+  [{ token = "$subagent_3", fg = "#00d492" }],
+  [{ token = "$subagent_4", fg = "#00d492" }],
+  [{ token = "$subagent_5", fg = "#00d492" }],
+  [{ token = "$subagent_6", fg = "#00d492" }],
+  [{ token = "$subagent_7", fg = "#00d492" }],
+  [{ token = "$subagent_8", fg = "#00d492" }],
 ]
 
 [ui.sound]

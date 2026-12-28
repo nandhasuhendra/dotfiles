@@ -1,0 +1,142 @@
+{
+  "id": "root",
+  "type": "row",
+  "title": "Meherdr",
+  "titlebar": "none",
+  "theme": "catppuccin-mocha",
+  "background": "chrome",
+  "terminal_padding": [8, 16],
+  "divider": { "width": 1, "color": "border" },
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "column",
+      "size": { "px": 288 },
+      "min": 240,
+      "max": 4000,
+      "resizable": false,
+      "background": "chrome",
+      "children": [
+        {
+          "id": "sidebar-top",
+          "type": "block",
+          "size": { "px": 84 },
+          "window_drag": true,
+          "content": { "mod": "t3-side", "props": { "part": "top" } }
+        },
+        {
+          "id": "sidebar-list",
+          "type": "block",
+          "size": { "weight": 1 },
+          "min": 120,
+          "content": { "mod": "t3-side", "props": { "part": "list" } }
+        },
+        {
+          "id": "sidebar-footer",
+          "type": "block",
+          "size": { "px": 36 },
+          "content": { "mod": "t3-side", "props": { "part": "foot" } }
+        }
+      ]
+    },
+    {
+      "id": "work",
+      "type": "column",
+      "resizable": false,
+      "background": "background",
+      "children": [
+        {
+          "id": "tabs",
+          "type": "block",
+          "size": { "px": 42 },
+          "window_drag": true,
+          "background": "chrome",
+          "content": { "mod": "t3-tabs" }
+        },
+        {
+          "id": "sheet",
+          "type": "row",
+          "background": "background",
+          "divider": { "width": 1, "color": "border" },
+          "children": [
+            {
+              "id": "main",
+              "type": "block",
+              "background": "border",
+              "content": {
+                "tab": "active",
+                "pane": {
+                  "gap": 1,
+                  "background": "background",
+                  "border": { "width": 0, "color": "border" },
+                  "focus": { "width": 0, "color": "accent" },
+                  "focus_lone": false,
+                  "veil": 0.12,
+                  "lone": true,
+                  "header": {
+                    "content": { "mod": "meherdr-pane" },
+                    "program_background": true,
+                    "height": 32
+                  }
+                }
+              }
+            },
+            {
+              "id": "panel",
+              "type": "column",
+              "size": { "px": 440 },
+              "min": 300,
+              "max": 4000,
+              "hidden": false,
+              "background": "background",
+              "children": [
+                {
+                  "id": "panel-body",
+                  "type": "stack",
+                  "active": "inbox",
+                  "children": [
+                    {
+                      "id": "inbox",
+                      "type": "block",
+                      "content": { "mod": "t3-tools", "props": { "part": "inbox" } }
+                    },
+                    {
+                      "id": "pr",
+                      "type": "block",
+                      "content": { "mod": "t3-tools", "props": { "part": "pr" } }
+                    },
+                    {
+                      "id": "issues",
+                      "type": "block",
+                      "content": { "mod": "t3-tools", "props": { "part": "issues" } }
+                    },
+                    {
+                      "id": "usage",
+                      "type": "block",
+                      "content": { "mod": "t3-tools", "props": { "part": "usage" } }
+                    },
+                    {
+                      "id": "docs",
+                      "type": "block",
+                      "content": { "mod": "markdown-reader" }
+                    },
+                    {
+                      "id": "files",
+                      "type": "block",
+                      "content": { "mod": "t3-files", "props": { "bare": true } }
+                    },
+                    {
+                      "id": "changes",
+                      "type": "block",
+                      "content": { "mod": "t3-changes", "props": { "bare": true } }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
