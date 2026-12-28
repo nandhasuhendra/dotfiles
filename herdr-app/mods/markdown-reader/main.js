@@ -9,6 +9,50 @@ const MERMAID_SCRIPT = () => clean(home()) + "/.config/herdr-app/mods/markdown-r
 const MERMAID_CACHE_REL = "mods/markdown-reader/cache";
 const MERMAID_CACHE = () => clean(home()) + "/.config/herdr-app/" + MERMAID_CACHE_REL;
 
+function docPalette(mode) {
+  const t = theme();
+  if (mode === "light") {
+    return {
+      isLight: true,
+      background: "#eff1f5",
+      chrome: "#e6e9ef",
+      surface: "#dce0e8",
+      border: "#ccd0da",
+      foreground: "#4c4f69",
+      muted: "#6c6f85",
+      dim: "#7c7f93",
+      selected: "#bcc0cc",
+      hover: "#e6e9ef",
+      blocked: "#d20f39",
+      ansi1: "#fe640b",
+      ansi2: "#40a02b",
+      ansi3: "#df8e1d",
+      ansi4: "#1e66f5",
+      ansi5: "#8839ef",
+      ansi6: "#04a5e5",
+    };
+  }
+  return {
+    isLight: false,
+    background: t.background,
+    chrome: t.chrome ?? t.background,
+    surface: t.surface ?? t.chrome ?? t.background,
+    border: t.border,
+    foreground: t.foreground,
+    muted: t.muted,
+    dim: t.dim,
+    selected: t.selected ?? t.surface,
+    hover: t.hover,
+    blocked: t.blocked,
+    ansi1: t.ansi1,
+    ansi2: t.ansi2,
+    ansi3: t.ansi3,
+    ansi4: t.ansi4,
+    ansi5: t.ansi5,
+    ansi6: t.ansi6,
+  };
+}
+
 function hashCode(str) {
   let h1 = 0xdeadbeef ^ str.length;
   let h2 = 0x41c6ce57 ^ str.length;
@@ -43,6 +87,297 @@ function splitMermaid(markdown) {
     if (rest.trim()) parts.push({ type: "md", text: rest, key: `md-${idx}` });
   }
   return parts;
+}
+
+function cleanInline(s) {
+  return String(s || "")
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1");
+}
+
+function parseTableRow(line) {
+  return line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map(c => c.trim());
+}
+
+function isTableSep(line) {
+  return /^\s*\|?[\s:-]+\|[\s|:-]+\s*$/.test(line);
+}
+
+function renderInlineLight(text, doc, size, keyPrefix) {
+  const re = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))/g;
+  const parts = String(text || "").split(re).filter(Boolean);
+  if (parts.length <= 1) {
+    return div().text_size(size).text_color(doc.foreground).child(cleanInline(text));
+  }
+  const hasRich = parts.some(p => p.startsWith("`") || p.startsWith("**") || p.startsWith("["));
+  if (!hasRich) {
+    return div().text_size(size).text_color(doc.foreground).child(cleanInline(text));
+  }
+  return h_flex()
+    .flex_wrap()
+    .gap(0)
+    .items_baseline()
+    .children(
+      parts.flatMap((tok, idx) => {
+        if (tok.startsWith("`") && tok.endsWith("`")) {
+          return [
+            div()
+              .px(4)
+              .py(1)
+              .mx(1)
+              .rounded(4)
+              .bg(doc.surface)
+              .text_size(Math.max(10.5, size - 1))
+              .text_color("#8839ef")
+              .child(tok.slice(1, -1)),
+          ];
+        }
+        if (tok.startsWith("**") && tok.endsWith("**")) {
+          return [
+            div()
+              .text_size(size)
+              .font_semibold()
+              .text_color(doc.foreground)
+              .child(cleanInline(tok.slice(2, -2))),
+          ];
+        }
+        const m = tok.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+        if (m) {
+          return [
+            div()
+              .id(`${keyPrefix}-lnk-${idx}`)
+              .text_size(size)
+              .text_color(doc.ansi4)
+              .cursor_pointer()
+              .on_click(() => exec("xdg-open", [m[2]], { timeout: 5000 }))
+              .child(m[1]),
+          ];
+        }
+        // Split plain text into words so flex_wrap wraps naturally instead of overflowing
+        return cleanInline(tok).split(/(\s+)/).filter(Boolean).map(w =>
+          div().text_size(size).text_color(doc.foreground).child(w)
+        );
+      })
+    );
+}
+
+function renderLightMarkdown(markdown, doc, fontSize, keyPrefix) {
+  const lines = String(markdown || "").replace(/\r\n/g, "\n").split("\n");
+  const blocks = [];
+  let i = 0;
+  let k = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    // Blank line
+    if (!line.trim()) { i++; continue; }
+
+    // Fenced code block
+    const fence = line.match(/^\s*```([^\s]*)/);
+    if (fence) {
+      const lang = fence[1] || "code";
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      blocks.push(
+        v_flex()
+          .my(6)
+          .rounded(7)
+          .border_1()
+          .border_color(doc.border)
+          .bg(doc.chrome)
+          .overflow_hidden()
+          .when(Boolean(lang && lang !== "code"), el =>
+            el.child(
+              div()
+                .px(10)
+                .py(4)
+                .border_b(1)
+                .border_color(doc.border)
+                .bg(doc.surface)
+                .text_size(10.5)
+                .text_color(doc.muted)
+                .child(lang)
+            )
+          )
+          .child(
+            div()
+              .p(10)
+              .text_size(Math.max(11, fontSize - 1))
+              .text_color(doc.foreground)
+              .child(codeLines.join("\n"))
+          )
+      );
+      k++;
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)) {
+      blocks.push(div().h(1).my(10).bg(doc.border));
+      i++;
+      continue;
+    }
+
+    // Heading
+    const hMatch = line.match(/^(#{1,6})\s+(.*)$/);
+    if (hMatch) {
+      const lvl = hMatch[1].length;
+      const text = cleanInline(hMatch[2]);
+      const sz = lvl === 1 ? fontSize + 10 : lvl === 2 ? fontSize + 6 : lvl === 3 ? fontSize + 3 : fontSize + 1;
+      blocks.push(
+        v_flex()
+          .mt(lvl <= 2 ? 14 : 10)
+          .mb(4)
+          .when(lvl <= 2, el => el.pb(4).border_b(1).border_color(doc.border))
+          .child(div().text_size(sz).font_semibold().text_color("#4c4f69").child(text))
+      );
+      i++;
+      k++;
+      continue;
+    }
+
+    // Table
+    if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      const header = parseTableRow(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+        rows.push(parseTableRow(lines[i]));
+        i++;
+      }
+      blocks.push(
+        v_flex()
+          .my(8)
+          .w_full()
+          .rounded(7)
+          .border_1()
+          .border_color(doc.border)
+          .overflow_hidden()
+          .child(
+            h_flex()
+              .w_full()
+              .bg(doc.surface)
+              .border_b(1)
+              .border_color(doc.border)
+              .children(
+                header.map(cell =>
+                  div()
+                    .flex_1()
+                    .min_w(0)
+                    .px(10)
+                    .py(7)
+                    .text_size(Math.max(11, fontSize - 1))
+                    .font_semibold()
+                    .text_color(doc.foreground)
+                    .child(cleanInline(cell))
+                )
+              )
+          )
+          .children(
+            rows.map((row, ri) =>
+              h_flex()
+                .w_full()
+                .bg(ri % 2 === 1 ? doc.chrome : doc.background)
+                .when(ri < rows.length - 1, el => el.border_b(1).border_color(doc.border))
+                .children(
+                  header.map((_, ci) =>
+                    div()
+                      .flex_1()
+                      .min_w(0)
+                      .px(10)
+                      .py(7)
+                      .text_size(Math.max(11, fontSize - 1))
+                      .text_color(doc.foreground)
+                      .child(cleanInline(row[ci] ?? ""))
+                  )
+                )
+            )
+          )
+      );
+      k++;
+      continue;
+    }
+
+    // Blockquote
+    if (/^\s*>\s?/.test(line)) {
+      const qLines = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+        qLines.push(lines[i].replace(/^\s*>\s?/, ""));
+        i++;
+      }
+      blocks.push(
+        h_flex()
+          .my(6)
+          .pl(12)
+          .pr(10)
+          .py(8)
+          .rounded(4)
+          .bg(doc.chrome)
+          .border_l(3)
+          .border_color(doc.ansi5)
+          .child(div().flex_1().min_w(0).text_size(fontSize).text_color(doc.muted).child(cleanInline(qLines.join(" "))))
+      );
+      k++;
+      continue;
+    }
+
+    // List item (unordered / ordered)
+    const ulMatch = line.match(/^(\s*)[-*+]\s+(.*)$/);
+    const olMatch = line.match(/^(\s*)(\d+\.)\s+(.*)$/);
+    if (ulMatch || olMatch) {
+      const indent = Math.min(4, Math.floor(((ulMatch ? ulMatch[1] : olMatch[1]).length) / 2)) * 16;
+      const marker = ulMatch ? "•" : olMatch[2];
+      const text = ulMatch ? ulMatch[2] : olMatch[3];
+      blocks.push(
+        h_flex()
+          .pl(8 + indent)
+          .py(2)
+          .gap(8)
+          .items_start()
+          .child(div().flex_none().text_size(fontSize).text_color(doc.muted).child(marker))
+          .child(div().flex_1().min_w(0).child(renderInlineLight(text, doc, fontSize, `${keyPrefix}-li-${k}`)))
+      );
+      i++;
+      k++;
+      continue;
+    }
+
+    // Paragraph
+    const pLines = [line];
+    i++;
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^\s*(```|#{1,6}\s|>\s?|[-*+]\s|\d+\.\s|([-*_])\s*\2\s*\2)/.test(lines[i]) &&
+      !(lines[i].includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1]))
+    ) {
+      pLines.push(lines[i]);
+      i++;
+    }
+    blocks.push(
+      div()
+        .my(4)
+        .w_full()
+        .child(renderInlineLight(pLines.join(" "), doc, fontSize, `${keyPrefix}-p-${k}`))
+    );
+    k++;
+  }
+
+  return v_flex().w_full().gap(2).children(blocks);
 }
 
 function currentFolder() {
@@ -94,6 +429,7 @@ export default class MarkdownReader extends View {
     this.rawCode = null;
     this.loadedFile = null;
     this.viewMode = "preview";
+    this.docTheme = shared("t3.docTheme") === "light" ? "light" : "dark";
     this.error = null;
     this.searchError = null;
     this.loading = false;
@@ -140,7 +476,7 @@ export default class MarkdownReader extends View {
     this.rawCode?.release();
     this.rawCode = null;
     if (this.viewMode !== "raw" || !this.loadedFile) return;
-    const t = theme();
+    const t = docPalette(this.docTheme);
     this.rawCode = EditorState.new({
       language: "markdown",
       readonly: true,
@@ -161,6 +497,16 @@ export default class MarkdownReader extends View {
     if (this.viewMode === mode) return;
     this.viewMode = mode;
     this.syncRawEditor();
+    cx.notify();
+  }
+
+  setDocTheme(mode, cx) {
+    const next = mode === "light" ? "light" : "dark";
+    if (this.docTheme === next) return;
+    this.docTheme = next;
+    setShared("t3.docTheme", next);
+    this.syncRawEditor();
+    if (this.content) this.scheduleMermaid(this.content, cx);
     cx.notify();
   }
 
@@ -325,28 +671,30 @@ export default class MarkdownReader extends View {
   }
 
   scheduleMermaid(markdown, cx) {
+    const mode = this.docTheme === "light" ? "light" : "dark";
     const parts = splitMermaid(markdown || "");
     for (const part of parts) {
       if (part.type !== "mermaid") continue;
-      if (this.mermaid.has(part.hash)) continue;
-      const fileName = `chart-${part.hash}.png`;
+      const cacheKey = `${part.hash}:${mode}`;
+      if (this.mermaid.has(cacheKey)) continue;
+      const fileName = mode === "light" ? `chart-${part.hash}-light.png` : `chart-${part.hash}.png`;
       const outPath = `${MERMAID_CACHE()}/${fileName}`;
       const relPath = `${MERMAID_CACHE_REL}/${fileName}`;
-      this.mermaid.set(part.hash, { status: "loading", path: outPath, relPath, error: null });
+      this.mermaid.set(cacheKey, { status: "loading", path: outPath, relPath, error: null });
       cx.spawn(async cx2 => {
         try {
-          const script = 'mkdir -p "$2" && if [ ! -s "$3" ]; then tmp=$(mktemp) && printf "%s" "$4" > "$tmp" && node "$1" "$tmp" "$3"; rc=$?; rm -f "$tmp"; [ $rc -ne 0 ] && exit $rc; fi && python3 -c \'import struct,sys; d=open(sys.argv[1],"rb").read(24); w,h=struct.unpack(">II",d[16:24]); print(w,h)\' "$3"';
-          const r = await exec("sh", ["-c", script, "sh", MERMAID_SCRIPT(), MERMAID_CACHE(), outPath, part.code], { timeout: 30000 });
+          const script = 'mkdir -p "$2" && if [ ! -s "$3" ]; then tmp=$(mktemp) && printf "%s" "$4" > "$tmp" && node "$1" "$tmp" "$3" "$5"; rc=$?; rm -f "$tmp"; [ $rc -ne 0 ] && exit $rc; fi && python3 -c \'import struct,sys; d=open(sys.argv[1],"rb").read(24); w,h=struct.unpack(">II",d[16:24]); print(w,h)\' "$3"';
+          const r = await exec("sh", ["-c", script, "sh", MERMAID_SCRIPT(), MERMAID_CACHE(), outPath, part.code, mode], { timeout: 30000 });
           if (r.code === 0) {
             const nums = (r.stdout || "").trim().split(/\s+/).map(Number);
             const w = nums[0] > 0 ? nums[0] : 0;
             const h = nums[1] > 0 ? nums[1] : 0;
-            this.mermaid.set(part.hash, { status: "ready", path: outPath, relPath, w, h, error: null });
+            this.mermaid.set(cacheKey, { status: "ready", path: outPath, relPath, w, h, error: null });
           } else {
-            this.mermaid.set(part.hash, { status: "error", path: outPath, relPath, error: (r.stderr || r.stdout || "Render failed").trim().slice(0, 240) });
+            this.mermaid.set(cacheKey, { status: "error", path: outPath, relPath, error: (r.stderr || r.stdout || "Render failed").trim().slice(0, 240) });
           }
         } catch (e) {
-          this.mermaid.set(part.hash, { status: "error", path: outPath, relPath, error: String(e?.message || e).slice(0, 240) });
+          this.mermaid.set(cacheKey, { status: "error", path: outPath, relPath, error: String(e?.message || e).slice(0, 240) });
         } finally {
           cx2.notify();
         }
@@ -359,7 +707,9 @@ export default class MarkdownReader extends View {
   }
 
   renderMermaidBlock(part, t, cx) {
-    const state = this.mermaid.get(part.hash);
+    const mode = this.docTheme === "light" ? "light" : "dark";
+    const cacheKey = `${part.hash}:${mode}`;
+    const state = this.mermaid.get(cacheKey);
     if (!state) this.scheduleMermaid(this.content || "", cx);
     const showCode = this.mermaidCode.has(part.hash);
     const ready = state?.status === "ready";
@@ -445,7 +795,9 @@ export default class MarkdownReader extends View {
   }
 
   render(cx) {
-    const t = theme();
+    const ui = theme();
+    const doc = docPalette(this.docTheme);
+    const t = doc;
     const docText = this.content || "*This file is empty.*";
     const fileLabel = this.loadedFile ? shortPath(this.loadedFile, this.base) : "Welcome";
     const words = docText.trim() ? docText.trim().split(/\s+/).length : 0;
@@ -457,9 +809,9 @@ export default class MarkdownReader extends View {
       .size_full()
       .min_h(0)
       .overflow_hidden()
-      .bg(t.background)
-      .text_color(t.foreground)
-      // Top search & controls bar
+      .bg(doc.background)
+      .text_color(doc.foreground)
+      // Top search & controls bar (keeps host UI theme for consistency with tab bar)
       .child(
         v_flex()
           .flex_none()
@@ -467,8 +819,8 @@ export default class MarkdownReader extends View {
           .py(8)
           .gap(6)
           .border_b(1)
-          .border_color(t.border)
-          .bg(t.chrome ?? t.background)
+          .border_color(ui.border)
+          .bg(ui.chrome ?? ui.background)
           .child(
             h_flex()
               .gap(6)
@@ -481,7 +833,7 @@ export default class MarkdownReader extends View {
                   .px(9)
                   .rounded(6)
                   .border_1()
-                  .border_color(t.border)
+                  .border_color(ui.border)
                   .text_size(12.5)
               )
               .child(
@@ -491,10 +843,10 @@ export default class MarkdownReader extends View {
                   .gap(2)
                   .rounded(6)
                   .border_1()
-                  .border_color(t.border)
-                  .bg(t.background)
-                  .child(this.btn("md-mode-preview", "Preview", t, cx2 => this.setMode("preview", cx2), this.viewMode === "preview"))
-                  .child(this.btn("md-mode-raw", "Raw", t, cx2 => this.setMode("raw", cx2), this.viewMode === "raw"))
+                  .border_color(ui.border)
+                  .bg(ui.background)
+                  .child(this.btn("md-mode-preview", "Preview", ui, cx2 => this.setMode("preview", cx2), this.viewMode === "preview"))
+                  .child(this.btn("md-mode-raw", "Raw", ui, cx2 => this.setMode("raw", cx2), this.viewMode === "raw"))
               )
           )
           .child(
@@ -502,17 +854,29 @@ export default class MarkdownReader extends View {
               .gap(6)
               .items_center()
               .text_size(11)
-              .text_color(t.dim)
+              .text_color(ui.dim)
               .child(div().flex_1().min_w(0).truncate().child(this.error ? this.error : `${this.base}`))
-              .child(this.btn("md-font-dec", "A−", t, cx2 => { this.fontSize = Math.max(11, this.fontSize - 1); cx2.notify(); }))
-              .child(this.btn("md-font-inc", "A+", t, cx2 => { this.fontSize = Math.min(24, this.fontSize + 1); cx2.notify(); }))
-              .child(this.btn("md-refresh", "Refresh", t, cx2 => {
+              .child(
+                h_flex()
+                  .flex_none()
+                  .p(2)
+                  .gap(2)
+                  .rounded(6)
+                  .border_1()
+                  .border_color(ui.border)
+                  .bg(ui.background)
+                  .child(this.btn("md-theme-dark", "Dark", ui, cx2 => this.setDocTheme("dark", cx2), this.docTheme === "dark"))
+                  .child(this.btn("md-theme-light", "Light", ui, cx2 => this.setDocTheme("light", cx2), this.docTheme === "light"))
+              )
+              .child(this.btn("md-font-dec", "A−", ui, cx2 => { this.fontSize = Math.max(11, this.fontSize - 1); cx2.notify(); }))
+              .child(this.btn("md-font-inc", "A+", ui, cx2 => { this.fontSize = Math.min(24, this.fontSize + 1); cx2.notify(); }))
+              .child(this.btn("md-refresh", "Refresh", ui, cx2 => {
                 this.reindex(cx2);
                 if (this.loadedFile) this.loadFile(this.loadedFile, cx2);
               }))
-              .child(this.btn("md-cwd", "Folder", t, cx2 => this.useTerminalFolder(cx2)))
+              .child(this.btn("md-cwd", "Folder", ui, cx2 => this.useTerminalFolder(cx2)))
               .when(Boolean(this.overlay), el =>
-                el.child(this.btn("md-close", "Close", t, () => closeOverlay(this.overlay)))
+                el.child(this.btn("md-close", "Close", ui, () => closeOverlay(this.overlay)))
               )
           )
           .when(this.showResults, el =>
@@ -522,15 +886,15 @@ export default class MarkdownReader extends View {
                 .overflow_y_scrollbar()
                 .rounded(6)
                 .border_1()
-                .border_color(t.border)
-                .bg(t.background)
+                .border_color(ui.border)
+                .bg(ui.background)
                 .p(4)
                 .gap(2)
                 .when(Boolean(this.searchError), box =>
-                  box.child(div().px(8).py(5).text_size(11.5).text_color(t.blocked).child(this.searchError))
+                  box.child(div().px(8).py(5).text_size(11.5).text_color(ui.blocked).child(this.searchError))
                 )
                 .when(!this.searchError && this.results.length === 0, box =>
-                  box.child(div().px(8).py(5).text_size(11.5).text_color(t.dim).child(this.indexing ? "Indexing Markdown files…" : "No matching Markdown files"))
+                  box.child(div().px(8).py(5).text_size(11.5).text_color(ui.dim).child(this.indexing ? "Indexing Markdown files…" : "No matching Markdown files"))
                 )
                 .children(
                   this.results.map((item, i) =>
@@ -542,16 +906,16 @@ export default class MarkdownReader extends View {
                       .items_center()
                       .rounded(5)
                       .cursor_pointer()
-                      .when(i === this.selected, el => el.bg(t.selected ?? t.hover))
-                      .hover(s => s.bg(t.hover))
+                      .when(i === this.selected, el => el.bg(ui.selected ?? ui.hover))
+                      .hover(s => s.bg(ui.hover))
                       .on_click((_e, cx2) => this.pickResult(item, cx2))
                       .child(
                         svg(item.dir ? "mods/files/folder.svg" : "mods/files/file.svg")
                           .size(13)
                           .flex_none()
-                          .text_color(t.muted)
+                          .text_color(ui.muted)
                       )
-                      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.foreground).child(item.label))
+                      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(ui.foreground).child(item.label))
                   )
                 )
             )
@@ -594,13 +958,15 @@ export default class MarkdownReader extends View {
             .children(
               splitMermaid(docText).map((part, idx) =>
                 part.type === "mermaid"
-                  ? this.renderMermaidBlock(part, t, cx)
-                  : TextView.markdown("reader-document-" + (this.loadedFile || "welcome") + "-" + idx, part.text)
-                      .w_full()
-                      .text_size(this.fontSize)
-                      .text_color(t.foreground)
-                      .selectable(true)
-                      .scrollable(false)
+                  ? this.renderMermaidBlock(part, doc, cx)
+                  : doc.isLight
+                    ? renderLightMarkdown(part.text, doc, this.fontSize, `lm-${idx}`)
+                    : TextView.markdown("reader-document-" + (this.loadedFile || "welcome") + "-" + this.docTheme + "-" + idx, part.text)
+                        .w_full()
+                        .text_size(this.fontSize)
+                        .text_color(doc.foreground)
+                        .selectable(true)
+                        .scrollable(false)
               )
             )
         )
