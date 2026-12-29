@@ -1,6 +1,6 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, Editor, EditorState, TextView } from "gpui-base";
-import { theme, props, focused, panes, spaces, home, appHome, window, readTextFile, exec, run, closeOverlay, shared, setShared } from "herdr";
+import { theme, props, focused, panes, spaces, home, appHome, window, readTextFile, exec, run, closeOverlay, shared, setShared, settings } from "herdr";
 import { indexMarkdown, listFolder } from "./files.js";
 import { clean, resolvePath, rankFiles, isMarkdown } from "./search.js";
 
@@ -478,6 +478,8 @@ export default class MarkdownReader extends View {
     this.lastDocReq = 0;
     this.mermaid = new Map();
     this.mermaidCode = new Set();
+    this.cachedDocText = null;
+    this.cachedParts = [];
 
     this.input = InputState.new({
       placeholder: "Search Markdown files or enter a path…",
@@ -670,6 +672,9 @@ export default class MarkdownReader extends View {
   loadFile(path, cx, { silent = false } = {}) {
     const absPath = resolvePath(path, this.base, home());
     const on = this.on;
+    const prevLoading = this.loading;
+    const prevError = this.error;
+    let changed = false;
     if (!silent) {
       this.loading = true;
       this.error = null;
@@ -690,7 +695,7 @@ export default class MarkdownReader extends View {
           if (!silent) this.error = "Binary file cannot be rendered as Markdown.";
           return;
         }
-        const changed = this.loadedFile !== absPath || this.content !== text;
+        changed = this.loadedFile !== absPath || this.content !== text;
         this.content = text;
         this.loadedFile = absPath;
         this.error = null;
@@ -699,8 +704,12 @@ export default class MarkdownReader extends View {
       } catch (e) {
         if (!silent) this.error = "Cannot read file: " + String(e?.message || e);
       } finally {
+        const wasLoading = this.loading;
         this.loading = false;
-        cx2.notify();
+        // Avoid unconditional rerenders on 5s silent polls when nothing changed.
+        if (!silent || changed || wasLoading !== prevLoading || this.error !== prevError) {
+          cx2.notify();
+        }
       }
     });
   }
@@ -741,11 +750,10 @@ export default class MarkdownReader extends View {
     return /```mermaid\b/i.test(this.content || "");
   }
 
-  renderMermaidBlock(part, t, cx) {
+  renderMermaidBlock(part, t, _cx) {
     const mode = this.docTheme === "light" ? "light" : "dark";
     const cacheKey = `${part.hash}:${mode}`;
     const state = this.mermaid.get(cacheKey);
-    if (!state) this.scheduleMermaid(this.content || "", cx);
     const showCode = this.mermaidCode.has(part.hash);
     const ready = state?.status === "ready";
     return v_flex()
@@ -832,10 +840,15 @@ export default class MarkdownReader extends View {
     const doc = docPalette(this.docTheme);
     const t = doc;
     const docText = this.content || "*This file is empty.*";
+    if (this.cachedDocText !== docText) {
+      this.cachedDocText = docText;
+      this.cachedParts = splitMermaid(docText);
+    }
+    const parts = this.cachedParts;
     const fileLabel = this.loadedFile ? shortPath(this.loadedFile, this.base) : "Welcome";
     const words = docText.trim() ? docText.trim().split(/\s+/).length : 0;
     const mins = Math.max(1, Math.ceil(words / 220));
-    const showMermaidNote = this.viewMode === "preview" && this.hasMermaid();
+    const showMermaidNote = this.viewMode === "preview" && parts.some(p => p.type === "mermaid");
 
     return v_flex()
       .id("markdown-reader")
@@ -982,14 +995,16 @@ export default class MarkdownReader extends View {
             .py(16)
             .overflow_y_scrollbar()
             .on_size_change(({ width }, cx2) => {
-              const w = Math.round(width);
-              if (w > 0 && Math.abs(w - (this.viewWidth || 0)) > 2) {
+              const zoom = settings().zoom || 1;
+              const w = Math.round(width / zoom);
+              if (w > 0 && Math.abs(w - (this.viewWidth || 0)) > 16) {
                 this.viewWidth = w;
-                cx2.notify();
+                // Only rerender when Mermaid images need the new container width.
+                if (this.hasMermaid()) cx2.notify();
               }
             })
             .children(
-              splitMermaid(docText).map((part, idx) =>
+              parts.map((part, idx) =>
                 part.type === "mermaid"
                   ? this.renderMermaidBlock(part, doc, cx)
                   : doc.isLight
