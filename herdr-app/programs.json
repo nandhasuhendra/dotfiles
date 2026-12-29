@@ -1,0 +1,8 @@
+{
+  "programs": {
+    "gemini": { "icon": "icons-custom/gemini.svg", "tint": true },
+    "pi": { "icon": "icons-custom/pi.svg", "tint": true },
+    "omp": { "icon": "icons-custom/omp.svg", "tint": true },
+    "pig": { "icon": "icons-custom/pig.svg", "tint": false }
+  }
+}

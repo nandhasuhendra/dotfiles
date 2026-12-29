@@ -204,7 +204,9 @@ export default class Tabs extends View {
       .hover((s) => danger ? s.bg(t.blocked + "33").text_color(t.blocked) : s.bg(t.hover).text_color(t.foreground))
       .cursor_pointer().accessibility_label(tip).tooltip(tip).on_mouse_down("left", stop).on_click(action).child(icon);
 
-    const tabWidth = Math.max(120, rowWidth - left - right - (showLabels ? 560 : 280) - (w?.buttons ? 96 : 0));
+    // Reserve the measured width of the tool strip, the new-tab button and
+    // window controls so the active tab doesn't push the toolbar off screen.
+    const tabWidth = Math.max(120, rowWidth - left - right - (showLabels ? 600 : 300) - (w?.buttons ? 96 : 0));
     const narrowTab = tabWidth < 145;
 
     // Flat, seamless tab strip: crisp active background flush with top bar + thin bottom accent bar.
@@ -309,13 +311,15 @@ export default class Tabs extends View {
                 .bg(t.blocked).text_color("#11111b").text_size(9.5).font_semibold()
                 .child(usageAlerts.length > 1 ? `${usageAlerts.length}!` : `${Math.round(Number(usageAlert.pct))}%`)));
           }).concat([
-            h_flex().id("topbar-full").h(26).w(26).flex_none().items_center().justify_center().rounded(5).cursor_pointer().ml(4)
-              .text_color(shared("t3.full") ? t.accent : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-              .accessibility_label(shared("t3.full") ? "Restore right sidebar size" : "Expand right sidebar to full width")
-              .tooltip(shared("t3.full") ? "Restore right sidebar size" : "Expand right sidebar to full width")
-              .on_mouse_down("left", stop)
-              .on_click((_e, cx) => { this.toggleFull(panel); cx.notify(); })
-              .child(svg(shared("t3.full") ? "mods/pane/unzoom.svg" : "mods/pane/zoom.svg").size(14.5)),
+            ...(compact ? [] : [
+              h_flex().id("topbar-full").h(26).w(26).flex_none().items_center().justify_center().rounded(5).cursor_pointer().ml(4)
+                .text_color(shared("t3.full") ? t.accent : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+                .accessibility_label(shared("t3.full") ? "Restore right sidebar size" : "Expand right sidebar to full width")
+                .tooltip(shared("t3.full") ? "Restore right sidebar size" : "Expand right sidebar to full width")
+                .on_mouse_down("left", stop)
+                .on_click((_e, cx) => { this.toggleFull(panel); cx.notify(); })
+                .child(svg(shared("t3.full") ? "mods/pane/unzoom.svg" : "mods/pane/zoom.svg").size(14.5)),
+            ]),
             h_flex().id("topbar-panel-toggle").h(26).w(26).flex_none().items_center().justify_center().rounded(5).cursor_pointer()
               .text_color(panel.hidden ? t.muted : t.foreground).hover((s) => s.bg(t.hover).text_color(t.foreground))
               .accessibility_label(panel.hidden ? "Show right sidebar" : "Hide right sidebar")

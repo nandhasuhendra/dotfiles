@@ -5,6 +5,29 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, checking, shared, setShared } from "herdr";
 
+// Probe Python once per machine: python3/python on Unix and remote hosts,
+// including the `py -3` launcher on local Windows.
+const pythonCmds = new Map();
+function pythonCommand(on = null) {
+  const key = on ?? "";
+  if (!pythonCmds.has(key)) {
+    pythonCmds.set(key, (async () => {
+      const localWindows = !on && window()?.platform === "windows";
+      const candidates = localWindows
+        ? [["py", ["-3"]], ["python", []], ["python3", []]]
+        : [["python3", []], ["python", []]];
+      for (const [cmd, prefix] of candidates) {
+        try {
+          const r = await exec(cmd, [...prefix, "-c", "import sys; print(sys.version_info[0])"], { on, timeout: 5000 });
+          if (r.code === 0 && String(r.stdout ?? "").trim().startsWith("3")) return { cmd, prefix };
+        } catch { /* try the next interpreter */ }
+      }
+      return localWindows ? { cmd: "python", prefix: [] } : { cmd: "python3", prefix: [] };
+    })());
+  }
+  return pythonCmds.get(key);
+}
+
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 const wideGlyph = /[\p{Ideographic}\p{Emoji_Presentation}\p{Extended_Pictographic}\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\ufe10-\ufe19\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6]/gu;
 
@@ -280,7 +303,8 @@ export default class T3Changes extends View {
         if (top && top.code === 0 && top.stdout.trim()) scanRoot = top.stdout.trim();
         this.watch(scanRoot, context, cx);
 
-        const disc = await exec("python3", ["-c", DISCOVER_SCRIPT, scanRoot], { cwd: scanRoot, on, timeout: 15000 });
+        const py = await pythonCommand(on);
+        const disc = await exec(py.cmd, [...py.prefix, "-c", DISCOVER_SCRIPT, scanRoot], { cwd: scanRoot, on, timeout: 15000 });
         if (!this.current(context)) return;
         if (disc.code !== 0) {
           throw new Error((disc.stderr || disc.stdout || "Could not scan repositories").trim());

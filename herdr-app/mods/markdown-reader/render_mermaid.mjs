@@ -1,64 +1,206 @@
 // Renders a Mermaid diagram to a cached Catppuccin Mocha (dark) or Latte (light)
-// PNG using the local Playwright Chromium installation.
-// Usage: node render_mermaid.mjs <code-file> <out-png> [dark|light]
+// PNG using the local Playwright Chromium installation. Works on Linux, macOS
+// and Windows; no shell or Python is required by the caller.
+// Usage: node render_mermaid.mjs --out <png> [--mode dark|light] (--code <code> | --code-file <file>)
+// Legacy: node render_mermaid.mjs <code-file> <png> [dark|light]
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
-const codeFile = process.argv[2];
-const outPng = process.argv[3];
-const mode = process.argv[4] === "light" ? "light" : "dark";
+const argv = process.argv.slice(2);
+let code = null;
+let codeFile = null;
+let outPng = null;
+let mode = "dark";
 
-if (!codeFile || !outPng) {
-  console.error("Usage: node render_mermaid.mjs <code-file> <out-png> [dark|light]");
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i];
+  if (a === "--code") code = argv[++i] ?? "";
+  else if (a === "--code-file") codeFile = argv[++i] ?? null;
+  else if (a === "--out") outPng = argv[++i] ?? null;
+  else if (a === "--mode") mode = argv[++i] === "light" ? "light" : "dark";
+  else if (a === "--help" || a === "-h") {
+    console.log("Usage: node render_mermaid.mjs --out <png> [--mode dark|light] (--code <code> | --code-file <file>)");
+    process.exit(0);
+  }
+}
+// Legacy positional form: <code-file> <out-png> [dark|light]
+if (argv.length && !argv[0].startsWith("--")) {
+  codeFile = argv[0] ?? null;
+  outPng = argv[1] ?? outPng;
+  if (argv[2] === "light") mode = "light";
+}
+if (code === null && codeFile) code = fs.readFileSync(codeFile, "utf8");
+if (code === null || !outPng) {
+  console.error("Usage: node render_mermaid.mjs --out <png> [--mode dark|light] (--code <code> | --code-file <file>)");
   process.exit(2);
 }
 
-const code = fs.readFileSync(codeFile, "utf8");
-const cacheDir = path.join(os.homedir(), ".cache", "herdr-mermaid");
+function platformCacheRoot() {
+  if (process.platform === "win32") {
+    return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "herdr-mermaid");
+  }
+  if (process.platform === "darwin") {
+    return path.join(os.homedir(), "Library", "Caches", "herdr-mermaid");
+  }
+  return path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "herdr-mermaid");
+}
+
+const cacheDir = platformCacheRoot();
 const mermaidJsPath = path.join(cacheDir, "mermaid.min.js");
 fs.mkdirSync(cacheDir, { recursive: true });
 fs.mkdirSync(path.dirname(outPng), { recursive: true });
 
-// Locate Playwright from existing npx cache or global/local node_modules
-function loadPlaywright() {
-  const candidates = [
-    "playwright",
-    "playwright-core",
+function safeReaddir(dir) {
+  try { return fs.readdirSync(dir); } catch { return []; }
+}
+
+function npmCacheRoots() {
+  const home = os.homedir();
+  const roots = [];
+  if (process.env.npm_config_cache) roots.push(process.env.npm_config_cache);
+  if (process.platform === "win32") {
+    if (process.env.LOCALAPPDATA) roots.push(path.join(process.env.LOCALAPPDATA, "npm-cache"));
+    if (process.env.APPDATA) roots.push(path.join(process.env.APPDATA, "npm-cache"), path.join(process.env.APPDATA, "npm"));
+  } else {
+    roots.push(path.join(home, ".npm"));
+  }
+  return [...new Set(roots)];
+}
+
+function globalModuleDirs() {
+  const home = os.homedir();
+  const dirs = [
+    "/usr/local/lib/node_modules",
+    "/opt/homebrew/lib/node_modules",
+    "/usr/lib/node_modules",
+    path.join(home, ".npm-global", "lib", "node_modules"),
+    path.join(home, ".local", "lib", "node_modules"),
   ];
-  const npxDir = path.join(os.homedir(), ".npm", "_npx");
-  if (fs.existsSync(npxDir)) {
-    for (const d of fs.readdirSync(npxDir)) {
-      const p1 = path.join(npxDir, d, "node_modules", "playwright");
-      const p2 = path.join(npxDir, d, "node_modules", "playwright-core");
-      if (fs.existsSync(p1)) candidates.push(p1);
-      if (fs.existsSync(p2)) candidates.push(p2);
+  if (process.env.APPDATA) dirs.push(path.join(process.env.APPDATA, "npm", "node_modules"));
+  const nvm = path.join(home, ".nvm", "versions", "node");
+  if (fs.existsSync(nvm)) for (const v of safeReaddir(nvm)) dirs.push(path.join(nvm, v, "lib", "node_modules"));
+  return dirs;
+}
+
+// Locate Playwright from normal resolution, project/global node_modules, or npm's npx cache.
+function loadPlaywright() {
+  for (const name of ["playwright", "playwright-core"]) {
+    try { return require(name); } catch { /* try next */ }
+  }
+  // node_modules next to the script, the app's working folder, and the home folder.
+  const bases = [path.dirname(fileURLToPath(import.meta.url)), process.cwd(), os.homedir()];
+  const dirs = [];
+  for (const base of bases) {
+    let d = path.resolve(base);
+    for (let i = 0; i < 8; i++) {
+      dirs.push(path.join(d, "node_modules"));
+      const parent = path.dirname(d);
+      if (parent === d) break;
+      d = parent;
     }
   }
-  for (const c of candidates) {
-    try { return require(c); } catch { /* try next */ }
+  dirs.push(...globalModuleDirs());
+  for (const cacheRoot of npmCacheRoots()) {
+    const npxDir = path.join(cacheRoot, "_npx");
+    for (const d of safeReaddir(npxDir)) dirs.push(path.join(npxDir, d, "node_modules"));
   }
-  throw new Error("Playwright not found in local caches");
+  const seen = new Set();
+  for (const dir of dirs) {
+    if (seen.has(dir)) continue;
+    seen.add(dir);
+    for (const name of ["playwright", "playwright-core"]) {
+      try { return require(path.join(dir, name)); } catch { /* try next */ }
+    }
+  }
+  throw new Error("Playwright not found. Install it with `npm i -g playwright` and `npx playwright install chromium`.");
+}
+
+function playwrightCacheDirs() {
+  const home = os.homedir();
+  const dirs = [];
+  const env = process.env.PLAYWRIGHT_BROWSERS_PATH;
+  if (env && env !== "0") dirs.push(env);
+  if (process.platform === "win32") {
+    if (process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, "ms-playwright"));
+  } else if (process.platform === "darwin") {
+    dirs.push(path.join(home, "Library", "Caches", "ms-playwright"));
+  } else {
+    dirs.push(path.join(home, ".cache", "ms-playwright"));
+  }
+  return dirs;
+}
+
+function chromiumCandidates(msDir, e) {
+  const out = [];
+  if (e.startsWith("chromium_headless_shell-")) {
+    if (process.platform === "win32") {
+      out.push(path.join(msDir, e, "chrome-headless-shell-win64", "chrome-headless-shell.exe"));
+      out.push(path.join(msDir, e, "chrome-headless-shell-win32", "chrome-headless-shell.exe"));
+    } else if (process.platform === "darwin") {
+      out.push(path.join(msDir, e, "chrome-headless-shell-mac-arm64", "chrome-headless-shell"));
+      out.push(path.join(msDir, e, "chrome-headless-shell-mac-x64", "chrome-headless-shell"));
+      out.push(path.join(msDir, e, "chrome-headless-shell-mac", "chrome-headless-shell"));
+    } else {
+      out.push(path.join(msDir, e, "chrome-headless-shell-linux64", "chrome-headless-shell"));
+      out.push(path.join(msDir, e, "chrome-headless-shell-linux", "chrome-headless-shell"));
+    }
+  } else if (e.startsWith("chromium-")) {
+    if (process.platform === "win32") {
+      out.push(path.join(msDir, e, "chrome-win64", "chrome.exe"));
+      out.push(path.join(msDir, e, "chrome-win", "chrome.exe"));
+    } else if (process.platform === "darwin") {
+      const apps = [
+        ["chrome-mac-arm64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"],
+        ["chrome-mac-x64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"],
+        ["chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium"],
+        ["chrome-mac-arm64", "Chromium.app", "Contents", "MacOS", "Chromium"],
+      ];
+      for (const parts of apps) out.push(path.join(msDir, e, ...parts));
+    } else {
+      out.push(path.join(msDir, e, "chrome-linux64", "chrome"));
+      out.push(path.join(msDir, e, "chrome-linux", "chrome"));
+    }
+  }
+  return out;
 }
 
 function findChromiumExecutable() {
-  const msDir = path.join(os.homedir(), ".cache", "ms-playwright");
-  if (!fs.existsSync(msDir)) return undefined;
-  const entries = fs.readdirSync(msDir).sort().reverse();
-  for (const e of entries) {
-    if (e.startsWith("chromium_headless_shell-")) {
-      const bin = path.join(msDir, e, "chrome-headless-shell-linux64", "chrome-headless-shell");
-      if (fs.existsSync(bin)) return bin;
+  for (const msDir of playwrightCacheDirs()) {
+    if (!fs.existsSync(msDir)) continue;
+    const entries = fs.readdirSync(msDir).sort().reverse();
+    for (const e of entries) {
+      for (const bin of chromiumCandidates(msDir, e)) {
+        if (fs.existsSync(bin)) return bin;
+      }
     }
   }
-  for (const e of entries) {
-    if (e.startsWith("chromium-")) {
-      const bin = path.join(msDir, e, "chrome-linux64", "chrome");
-      if (fs.existsSync(bin)) return bin;
+  // Fall back to a system browser when Playwright's own browser download is missing.
+  const home = os.homedir();
+  const system = [];
+  if (process.platform === "win32") {
+    for (const root of [process.env.PROGRAMFILES, process.env["PROGRAMFILES(X86)"], process.env.LOCALAPPDATA]) {
+      if (!root) continue;
+      system.push(
+        path.join(root, "Google", "Chrome", "Application", "chrome.exe"),
+        path.join(root, "Microsoft", "Edge", "Application", "msedge.exe"),
+        path.join(root, "Chromium", "Application", "chrome.exe"),
+      );
     }
+  } else if (process.platform === "darwin") {
+    system.push(
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+      "/Applications/Chromium.app/Contents/MacOS/Chromium",
+      path.join(home, "Applications", "Google Chrome.app", "Contents", "MacOS", "Google Chrome"),
+    );
+  } else {
+    system.push("/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium", "/usr/bin/microsoft-edge");
   }
+  for (const bin of system) if (fs.existsSync(bin)) return bin;
   return undefined;
 }
 
@@ -177,11 +319,16 @@ ${mermaidScriptTag}
 const { chromium } = loadPlaywright();
 const executablePath = findChromiumExecutable();
 
-const browser = await chromium.launch({
-  executablePath,
-  headless: true,
-  args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
-});
+let browser;
+try {
+  browser = await chromium.launch({
+    ...(executablePath ? { executablePath } : {}),
+    headless: true,
+    args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
+  });
+} catch (e) {
+  throw new Error("Could not start Chromium for Mermaid. Run `npx playwright install chromium`. " + String(e?.message ?? e));
+}
 
 try {
   const page = await browser.newPage({
@@ -197,6 +344,14 @@ try {
   }
   const el = page.locator("#mermaid-wrap");
   await el.screenshot({ path: outPng });
+  // Print the PNG's pixel dimensions so the viewer can keep its aspect ratio
+  // without shelling out to Python or any other image tool.
+  const png = fs.readFileSync(outPng);
+  if (png.length < 24 || png.toString("ascii", 1, 4) !== "PNG") {
+    console.error("MERMAID_ERROR: rendered image is not a PNG");
+    process.exit(1);
+  }
+  console.log(`${png.readUInt32BE(16)} ${png.readUInt32BE(20)}`);
 } finally {
   await browser.close();
 }

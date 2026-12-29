@@ -1,7 +1,7 @@
 import { exec, window } from "herdr";
 import { isMarkdown } from "./search.js";
 
-const quote = text => "'" + text.replaceAll("'", "''") + "'";
+const quote = text => "'" + text.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&") + "'";
 const SKIP = [".git", "node_modules", "AppData", ".codex", ".cache", ".venv", "venv", "target", "dist", "build", "$RECYCLE.BIN"];
 
 export async function indexMarkdown(root, on) {

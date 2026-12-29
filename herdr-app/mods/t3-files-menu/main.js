@@ -1,9 +1,15 @@
 // Right-click context menu for the Files panel (copy path, rename, new, delete, ...).
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
-import { props, closeOverlay, theme, exec, notify, run, setShared } from "herdr";
+import { props, closeOverlay, theme, exec, notify, run, setShared, window } from "herdr";
 
 const isMarkdown = (path) => /\.(md|markdown|mdown|mkd|mdx)$/i.test(path || "");
+// PowerShell single-quoted strings are literal (only ' needs doubling).
+const psQuote = (text) => "'" + String(text ?? "").replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&") + "'";
+const splitPath = (p) => {
+  const s = String(p ?? ""), i = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
+  return i >= 0 ? [s.slice(0, i), s.slice(i + 1)] : ["", s];
+};
 
 export default class FilesMenu extends View {
   init(_p, cx) {
@@ -12,13 +18,14 @@ export default class FilesMenu extends View {
     this.confirm = false;
   }
 
-  abs(rel) { const r = this.p.root; return rel ? `${r.endsWith("/") ? r : r + "/"}${rel}` : r; }
+  abs(rel) { const r = this.p.root; return rel ? `${r.endsWith("/") || r.endsWith("\\") ? r : r + "/"}${rel}` : r; }
   close() { closeOverlay(this.p.overlay); }
   parent() {
     const { path, dir } = this.p;
     if (!path) return "";
-    return dir ? path : (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+    return dir ? path : splitPath(path)[0];
   }
+  winLocal() { return !this.p.on && window()?.platform === "windows"; }
 
   async sh(cmd, args, done, opts = {}) {
     try {
@@ -29,12 +36,70 @@ export default class FilesMenu extends View {
   }
 
   copy(text) {
-    this.sh("sh", ["-c", 'if command -v wl-copy >/dev/null 2>&1; then printf %s "$1" | wl-copy; else printf %s "$1" | xclip -selection clipboard; fi', "sh", text], "Copied", { local: true });
+    const plat = window()?.platform;
+    if (plat === "macos") this.sh("sh", ["-c", 'printf %s "$1" | pbcopy', "sh", text], "Copied", { local: true });
+    else if (plat === "windows") this.sh("powershell", ["-NoProfile", "-Command", "Set-Clipboard -Value " + psQuote(text)], "Copied", { local: true });
+    else this.sh("sh", ["-c", 'if command -v wl-copy >/dev/null 2>&1; then printf %s "$1" | wl-copy; elif command -v xclip >/dev/null 2>&1; then printf %s "$1" | xclip -selection clipboard; else printf %s "$1" | xsel --clipboard --input; fi', "sh", text], "Copied", { local: true });
+  }
+
+  openExternal(path) {
+    const plat = window()?.platform;
+    if (!this.p.on && plat === "macos") this.sh("open", [path], "Opened");
+    else if (!this.p.on && plat === "windows") this.sh("powershell", ["-NoProfile", "-Command", "Start-Process " + psQuote(path)], "Opened");
+    else this.sh("xdg-open", [path], "Opened");
+  }
+
+  renamePath(src, dst) {
+    if (!this.winLocal()) return this.sh("mv", ["-n", "--", src, dst], "Renamed");
+    const script = [
+      "$src = " + psQuote(src) + "; $dst = " + psQuote(dst),
+      "if ([IO.File]::Exists($dst) -or [IO.Directory]::Exists($dst)) { Write-Error 'A file or folder with that name already exists.'; exit 1 }",
+      "if ([IO.Directory]::Exists($src)) { [IO.Directory]::Move($src, $dst) }",
+      "elseif ([IO.File]::Exists($src)) { [IO.File]::Move($src, $dst) }",
+      "else { Write-Error 'Path not found'; exit 1 }",
+    ].join("; ");
+    return this.sh("powershell", ["-NoProfile", "-Command", script], "Renamed");
+  }
+
+  newFilePath(target) {
+    if (!this.winLocal()) return this.sh("sh", ["-c", 'mkdir -p -- "$(dirname -- "$1")" && touch -- "$1"', "sh", target], "File created");
+    const script = [
+      "$p = " + psQuote(target),
+      "$d = [IO.Path]::GetDirectoryName($p)",
+      "if ($d) { [IO.Directory]::CreateDirectory($d) | Out-Null }",
+      "[IO.File]::Open($p, [IO.FileMode]::OpenOrCreate).Close()",
+    ].join("; ");
+    return this.sh("powershell", ["-NoProfile", "-Command", script], "File created");
+  }
+
+  newFolderPath(target) {
+    if (!this.winLocal()) return this.sh("mkdir", ["-p", "--", target], "Folder created");
+    const script = "$p = " + psQuote(target) + "; [IO.Directory]::CreateDirectory($p) | Out-Null";
+    return this.sh("powershell", ["-NoProfile", "-Command", script], "Folder created");
+  }
+
+  trashPath(path) {
+    if (this.winLocal()) {
+      const script = [
+        "Add-Type -AssemblyName Microsoft.VisualBasic",
+        "$p = " + psQuote(path),
+        "if ([IO.Directory]::Exists($p)) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin) }",
+        "elseif ([IO.File]::Exists($p)) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin) }",
+        "else { Write-Error 'Path not found'; exit 1 }",
+      ].join("; ");
+      return this.sh("powershell", ["-NoProfile", "-Command", script], "Moved to trash");
+    }
+    if (!this.p.on && window()?.platform === "macos") {
+      const script = 'if command -v trash >/dev/null 2>&1; then trash "$1"; else osascript -e \'on run argv\' -e \'tell application "Finder" to delete POSIX file (item 1 of argv)\' -e \'end run\' -- "$1"; fi';
+      return this.sh("sh", ["-c", script, "sh", path], "Moved to trash");
+    }
+    const script = 'if command -v gio >/dev/null 2>&1; then gio trash -- "$1"; elif command -v trash-put >/dev/null 2>&1; then trash-put -- "$1"; elif command -v trash >/dev/null 2>&1; then trash -- "$1"; else echo "Install gio (glib) or trash-cli to move files to trash." >&2; exit 1; fi';
+    return this.sh("sh", ["-c", script, "sh", path], "Moved to trash");
   }
 
   ask(mode, cx) {
     this.mode = mode;
-    const initial = mode === "rename" ? this.p.path.split("/").pop() : "";
+    const initial = mode === "rename" ? splitPath(this.p.path)[1] : "";
     this.input = InputState.new({ placeholder: mode === "rename" ? "New name" : mode === "file" ? "New file name" : "New folder name", value: initial });
     this.input.on("submit", () => this.submit());
     cx.notify();
@@ -43,14 +108,12 @@ export default class FilesMenu extends View {
 
   submit() {
     const name = this.input.value().trim();
-    if (!name || name.includes("/")) { notify({ title: "Invalid name", body: "No slashes, not empty", level: "error" }); return; }
-    const par = this.mode === "rename"
-      ? (this.p.path.includes("/") ? this.p.path.slice(0, this.p.path.lastIndexOf("/")) : "")
-      : this.parent();
+    if (!name || /[\\/]/.test(name) || name === "." || name === "..") { notify({ title: "Invalid name", body: "No slashes, not empty", level: "error" }); return; }
+    const par = this.mode === "rename" ? splitPath(this.p.path)[0] : this.parent();
     const target = this.abs(par ? `${par}/${name}` : name);
-    if (this.mode === "rename") this.sh("mv", ["-n", "--", this.abs(this.p.path), target], "Renamed");
-    else if (this.mode === "file") this.sh("touch", ["--", target], "File created");
-    else this.sh("mkdir", ["-p", "--", target], "Folder created");
+    if (this.mode === "rename") this.renamePath(this.abs(this.p.path), target);
+    else if (this.mode === "file") this.newFilePath(target);
+    else this.newFolderPath(target);
   }
 
   render(cx) {
@@ -67,8 +130,8 @@ export default class FilesMenu extends View {
         .child(div().text_size(10.5).text_color(t.dim).child("Enter to confirm · Esc to cancel"));
     }
     if (this.confirm) {
-      return box.child(div().px(10).py(6).text_size(11.5).text_color(t.dim).child(`Move “${this.p.path.split("/").pop()}” to trash?`))
-        .child(item("yes", "Move to trash", () => this.sh("gio", ["trash", "--", this.abs(this.p.path)], "Moved to trash"), true))
+      return box.child(div().px(10).py(6).text_size(11.5).text_color(t.dim).child(`Move “${splitPath(this.p.path)[1]}” to trash?`))
+        .child(item("yes", "Move to trash", () => this.trashPath(this.abs(this.p.path)), true))
         .child(item("no", "Cancel", () => this.close()));
     }
     return box
@@ -95,7 +158,7 @@ export default class FilesMenu extends View {
       .child(item("newd", "New folder…", (c) => this.ask("folder", c)))
       .when(!has, (el) => el.child(item("pathroot", "Copy folder path", () => this.copy(this.abs("")))))
       .child(sep())
-      .child(item("open", "Open externally", () => this.sh("xdg-open", [this.abs(this.p.path || "")], "Opened")))
+      .child(item("open", "Open externally", () => this.openExternal(this.abs(this.p.path || ""))))
       .when(has, (el) => el.child(sep()).child(item("del", "Delete…", (c) => { this.confirm = true; c.notify(); }, true)));
   }
 }

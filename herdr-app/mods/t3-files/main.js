@@ -54,7 +54,9 @@ function location() {
   return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
 }
 const key = () => JSON.stringify(location());
-const under = (root, path) => `${root.endsWith("/") ? root : root + "/"}${path}`;
+const under = (root, path) => `${root.endsWith("/") || root.endsWith("\\") ? root : root + "/"}${path}`;
+// PowerShell single-quoted strings are literal (only ' needs doubling).
+const psQuote = (text) => "'" + String(text ?? "").replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&") + "'";
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const isMarkdown = (path) => /\.(md|markdown|mdown|mkd|mdx)$/i.test(path || "");
 const PER_FOLDER = 500, TOTAL = 5000;
@@ -259,7 +261,12 @@ export default class Files extends View {
   }
 
   abs(p) { return under(this.root, p); }
-  parentOf(sel) { return !sel ? "" : sel.dir ? sel.path : (sel.path.includes("/") ? sel.path.slice(0, sel.path.lastIndexOf("/")) : ""); }
+  parentOf(sel) {
+    if (!sel) return "";
+    if (sel.dir) return sel.path;
+    return sel.path.includes("/") ? sel.path.slice(0, sel.path.lastIndexOf("/")) : "";
+  }
+  winLocal() { return !this.on && window()?.platform === "windows"; }
 
   say(msg, cx) { this.msg = msg; cx.notify(); }
 
@@ -272,8 +279,68 @@ export default class Files extends View {
   }
 
   copy(text, cx) {
-    exec("sh", ["-c", 'if command -v wl-copy >/dev/null 2>&1; then printf %s "$1" | wl-copy; else printf %s "$1" | xclip -selection clipboard; fi', "sh", text], { timeout: 5000 })
-      .then((r) => this.say(r.code === 0 ? "Copied: " + text : "Copy failed (need wl-copy or xclip)", cx));
+    const plat = window()?.platform;
+    const p = plat === "macos"
+      ? exec("sh", ["-c", 'printf %s "$1" | pbcopy', "sh", text], { timeout: 5000 })
+      : plat === "windows"
+      ? exec("powershell", ["-NoProfile", "-Command", "Set-Clipboard -Value " + psQuote(text)], { timeout: 8000 })
+      : exec("sh", ["-c", 'if command -v wl-copy >/dev/null 2>&1; then printf %s "$1" | wl-copy; elif command -v xclip >/dev/null 2>&1; then printf %s "$1" | xclip -selection clipboard; else printf %s "$1" | xsel --clipboard --input; fi', "sh", text], { timeout: 5000 });
+    p.then((r) => this.say(r.code === 0 ? "Copied: " + text : "Copy failed", cx)).catch((e) => this.say(String(e?.message ?? e).slice(0, 160), cx));
+  }
+
+  openExternal(cx, path) {
+    const plat = window()?.platform;
+    if (!this.on && plat === "macos") this.run(cx, "open", [path], "Opened");
+    else if (!this.on && plat === "windows") this.run(cx, "powershell", ["-NoProfile", "-Command", "Start-Process " + psQuote(path)], "Opened");
+    else this.run(cx, "xdg-open", [path], "Opened");
+  }
+
+  renamePath(cx, src, dst) {
+    if (!this.winLocal()) return this.run(cx, "mv", ["-n", "--", src, dst], "Renamed");
+    const script = [
+      "$src = " + psQuote(src) + "; $dst = " + psQuote(dst),
+      "if ([IO.File]::Exists($dst) -or [IO.Directory]::Exists($dst)) { Write-Error 'A file or folder with that name already exists.'; exit 1 }",
+      "if ([IO.Directory]::Exists($src)) { [IO.Directory]::Move($src, $dst) }",
+      "elseif ([IO.File]::Exists($src)) { [IO.File]::Move($src, $dst) }",
+      "else { Write-Error 'Path not found'; exit 1 }",
+    ].join("; ");
+    return this.run(cx, "powershell", ["-NoProfile", "-Command", script], "Renamed");
+  }
+
+  newFilePath(cx, target) {
+    if (!this.winLocal()) return this.run(cx, "sh", ["-c", 'mkdir -p -- "$(dirname -- "$1")" && touch -- "$1"', "sh", target], "Created file");
+    const script = [
+      "$p = " + psQuote(target),
+      "$d = [IO.Path]::GetDirectoryName($p)",
+      "if ($d) { [IO.Directory]::CreateDirectory($d) | Out-Null }",
+      "[IO.File]::Open($p, [IO.FileMode]::OpenOrCreate).Close()",
+    ].join("; ");
+    return this.run(cx, "powershell", ["-NoProfile", "-Command", script], "Created file");
+  }
+
+  newFolderPath(cx, target) {
+    if (!this.winLocal()) return this.run(cx, "mkdir", ["-p", "--", target], "Created folder");
+    const script = "$p = " + psQuote(target) + "; [IO.Directory]::CreateDirectory($p) | Out-Null";
+    return this.run(cx, "powershell", ["-NoProfile", "-Command", script], "Created folder");
+  }
+
+  trashPath(cx, path) {
+    if (this.winLocal()) {
+      const script = [
+        "Add-Type -AssemblyName Microsoft.VisualBasic",
+        "$p = " + psQuote(path),
+        "if ([IO.Directory]::Exists($p)) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin) }",
+        "elseif ([IO.File]::Exists($p)) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin) }",
+        "else { Write-Error 'Path not found'; exit 1 }",
+      ].join("; ");
+      return this.run(cx, "powershell", ["-NoProfile", "-Command", script], "Moved to trash");
+    }
+    if (!this.on && window()?.platform === "macos") {
+      const script = 'if command -v trash >/dev/null 2>&1; then trash "$1"; else osascript -e \'on run argv\' -e \'tell application "Finder" to delete POSIX file (item 1 of argv)\' -e \'end run\' -- "$1"; fi';
+      return this.run(cx, "sh", ["-c", script, "sh", path], "Moved to trash");
+    }
+    const script = 'if command -v gio >/dev/null 2>&1; then gio trash -- "$1"; elif command -v trash-put >/dev/null 2>&1; then trash-put -- "$1"; elif command -v trash >/dev/null 2>&1; then trash -- "$1"; else echo "Install gio (glib) or trash-cli to move files to trash." >&2; exit 1; fi';
+    return this.run(cx, "sh", ["-c", script, "sh", path], "Moved to trash");
   }
 
   startOp(mode, cx) {
@@ -289,12 +356,12 @@ export default class Files extends View {
 
   submitOp(cx) {
     const name = this.opInput.value().trim(), sel = this.sel, mode = this.op;
-    if (!name || name.includes("/")) { this.say("Enter a valid name (no slashes)", cx); return; }
+    if (!name || /[\\/]/.test(name) || name === "." || name === "..") { this.say("Enter a valid name (no slashes)", cx); return; }
     const parent = mode === "rename" ? this.parentOf(sel?.dir ? { path: sel.path.includes("/") ? sel.path.slice(0, sel.path.lastIndexOf("/")) : "", dir: true } : sel) : this.parentOf(sel);
     const target = this.abs(parent ? `${parent}/${name}` : name);
-    if (mode === "rename") this.run(cx, "mv", ["-n", "--", this.abs(sel.path), target], "Renamed");
-    else if (mode === "new-file") this.run(cx, "sh", ["-c", 'mkdir -p -- "$(dirname -- "$1")" && touch -- "$1"', "sh", target], "Created file");
-    else this.run(cx, "mkdir", ["-p", "--", target], "Created folder");
+    if (mode === "rename") this.renamePath(cx, this.abs(sel.path), target);
+    else if (mode === "new-file") this.newFilePath(cx, target);
+    else this.newFolderPath(cx, target);
   }
 
   actions(t, cx) {
@@ -310,8 +377,8 @@ export default class Files extends View {
       .child(btn("rename", "Rename", c => this.startOp("rename", c)))
       .child(btn("newf", "New file", c => this.startOp("new-file", c)))
       .child(btn("newd", "New folder", c => this.startOp("new-folder", c)))
-      .child(btn("reveal", "Open externally", c => this.run(c, "xdg-open", [this.abs(sel ? sel.path : "")], "Opened")))
-      .child(this.confirmDel ? btn("delc", "Confirm trash", c => { this.confirmDel = false; sel && this.run(c, "gio", ["trash", "--", this.abs(sel.path)], "Moved to trash"); }, true)
+      .child(btn("reveal", "Open externally", c => this.openExternal(c, this.abs(sel ? sel.path : ""))))
+      .child(this.confirmDel ? btn("delc", "Confirm trash", c => { this.confirmDel = false; sel && this.trashPath(c, this.abs(sel.path)); }, true)
         : btn("del", "Delete", c => { if (sel) { this.confirmDel = true; this.say("Click “Confirm trash” to move to trash", c); } }, true)));
     if (this.op && this.opInput) box.child(Input.new(this.opInput).h(28).px(8).rounded(6).border_1());
     if (this.msg) box.child(div().text_size(11).text_color(t.dim).truncate().child(this.msg));

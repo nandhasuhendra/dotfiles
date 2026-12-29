@@ -16,6 +16,30 @@ export const PANEL_TABS = [
 
 const PALETTE = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
 
+// Find a working Python 3 interpreter once per machine/context. Local Windows
+// often has only the `py -3` launcher; macOS/Linux usually have python3, with
+// `python` as a fallback. Remote machines are Unix-like (python3 / python).
+const pythonCmds = new Map();
+export function pythonCommand(on = null) {
+  const key = on ?? "";
+  if (!pythonCmds.has(key)) {
+    pythonCmds.set(key, (async () => {
+      const localWindows = !on && window()?.platform === "windows";
+      const candidates = localWindows
+        ? [["py", ["-3"]], ["python", []], ["python3", []]]
+        : [["python3", []], ["python", []]];
+      for (const [cmd, prefix] of candidates) {
+        try {
+          const r = await exec(cmd, [...prefix, "-c", "import sys; print(sys.version_info[0])"], { on, timeout: 5000 });
+          if (r.code === 0 && String(r.stdout ?? "").trim().startsWith("3")) return { cmd, prefix };
+        } catch { /* try the next interpreter */ }
+      }
+      return localWindows ? { cmd: "python", prefix: [] } : { cmd: "python3", prefix: [] };
+    })());
+  }
+  return pythonCmds.get(key);
+}
+
 export function findNode(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) {
@@ -324,9 +348,12 @@ export function ghErrorText(message, what = "pull requests") {
 export function openUrl(url, onError) {
   if (!url) return;
   const platform = window()?.platform;
-  const command = platform === "macos" ? "open" : platform === "windows" ? "cmd" : "xdg-open";
-  const args = platform === "windows" ? ["/c", "start", "", url] : [url];
-  exec(command, args, { timeout: 5000 })
+  const command = platform === "macos" ? "open" : platform === "windows" ? "powershell" : "xdg-open";
+  // Single-quoted PowerShell strings are literal, so URLs with & or ? are safe.
+  const args = platform === "windows"
+    ? ["-NoProfile", "-Command", "Start-Process '" + String(url).replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&") + "'"]
+    : [url];
+  exec(command, args, { timeout: 8000 })
     .then((r) => { if (r.code !== 0 && onError) onError(r); })
     .catch((e) => { if (onError) onError(e); });
 }

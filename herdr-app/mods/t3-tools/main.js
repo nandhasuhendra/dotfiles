@@ -2,13 +2,13 @@
 // Pull requests and Issues (GitHub CLI), and Usage (OpenCode session stats + rg search).
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { spaces, agents, home, theme, settings, window, shared, setShared, run, props, layout, checking, exec, notify } from "herdr";
+import { spaces, agents, home, appHome, theme, settings, window, shared, setShared, run, props, layout, checking, exec, notify } from "herdr";
 import {
   PANEL_TABS, panelInfo, openPanel, stop, location, contextKey,
   tokenOf, dismissedMap, isDismissed, dismissAgent, dismissAgents, activityLog,
   relTime, fmtCompact, fmtFull, spaceColor, folderLabel, baseName,
   conversationCards, jumpToCard, pill, segmented, iconButton, button, spinner, avatar,
-  stateBox, loadingState, ghErrorText, openUrl,
+  stateBox, loadingState, ghErrorText, openUrl, pythonCommand,
 } from "./common.js";
 
 const GH_FILTERS_PR = [
@@ -92,128 +92,10 @@ const DISCOVER_REPOS_SCRIPT = [
 const RANGE_LABEL = { "24h": "Past 24h", "7d": "7 days", "30d": "30 days", "90d": "90 days" };
 const RANGE_MS = { "24h": 86400000, "7d": 7 * 86400000, "30d": 30 * 86400000, "90d": 90 * 86400000 };
 
-// Multi-provider usage summary: reads T3's usage-summary-cache-v1.json when
-// available (Antigravity + OpenCode + any scanned provider), and falls back to
-// OpenCode's local SQLite database on machines without T3 cache.
-const USAGE_SCRIPT = [
-  "import sqlite3, os, sys, json, time",
-  "from datetime import datetime, timedelta",
-  "from pathlib import Path",
-  "home = os.path.expanduser('~')",
-  "sp = os.path.join(home, '.t3', 'userdata', 'usage-summary-cache-v1.json')",
-  "def build_from_summary(path):",
-  "    d = json.load(open(path))",
-  "    entries = d.get('entries') or []",
-  "    if not entries:",
-  "        return None",
-  "    entry = max(entries, key=lambda e: (len((e.get('summary') or {}).get('buckets') or []), (e.get('summary') or {}).get('untilDay') or ''))",
-  "    s = entry.get('summary') or {}",
-  "    buckets = s.get('buckets') or []",
-  "    if not buckets:",
-  "        return None",
-  "    until = s.get('untilDay') or datetime.now().strftime('%Y-%m-%d')",
-  "    until_dt = datetime.strptime(until, '%Y-%m-%d')",
-  "    distinct = {}",
-  "    for src in (s.get('sources') or []):",
-  "        prov = ((src.get('fingerprint') or {}).get('provider') or '').strip()",
-  "        if prov:",
-  "            distinct[prov] = distinct.get(prov, 0) + int(src.get('distinctSessions') or 0)",
-  "    ranges = {}",
-  "    for rname, days_back in [('24h', 1), ('7d', 7), ('30d', 30), ('90d', 90)]:",
-  "        cut = (until_dt - timedelta(days=days_back - 1)).strftime('%Y-%m-%d')",
-  "        fb = [b for b in buckets if (b.get('day') or '') >= cut]",
-  "        tot_u = tot_c = tot_cc = tot_o = tot_r = 0",
-  "        tot_cost = tot_cs = 0.0",
-  "        by_prov = {}",
-  "        by_model = {}",
-  "        by_day = {}",
-  "        for b in fb:",
-  "            t = b.get('totals') or {}",
-  "            p = b.get('provider') or 'unknown'",
-  "            m = b.get('model') or 'unknown'",
-  "            day = b.get('day') or ''",
-  "            u = int(t.get('uncachedInputTokens') or 0)",
-  "            c = int(t.get('cachedInputTokens') or 0)",
-  "            cc = int(t.get('cacheCreationTokens') or 0)",
-  "            o = int(t.get('outputTokens') or 0)",
-  "            r = int(t.get('reasoningTokens') or 0)",
-  "            tok = u + c + cc + o",
-  "            cost = float(b.get('costUsd') or 0.0)",
-  "            cs = float(b.get('cacheSavingsUsd') or 0.0)",
-  "            sess = int(b.get('sessions') or 0)",
-  "            priced = (b.get('costSource') or 'unpriced') != 'unpriced'",
-  "            tot_u += u; tot_c += c; tot_cc += cc; tot_o += o; tot_r += r",
-  "            tot_cost += cost; tot_cs += cs",
-  "            bp = by_prov.setdefault(p, {'id': p, 'sessions': 0, 'tokens': 0, 'cost': 0.0})",
-  "            bp['sessions'] += sess; bp['tokens'] += tok; bp['cost'] += cost",
-  "            bm = by_model.setdefault((p, m), {'provider': p, 'model': m, 'tokens': 0, 'cost': 0.0, 'priced': False})",
-  "            bm['tokens'] += tok; bm['cost'] += cost; bm['priced'] = bm['priced'] or priced",
-  "            if day:",
-  "                bd = by_day.setdefault(day, {'day': day, 'cost': 0.0, 'tokens': 0, 'providers': {}})",
-  "                bd['cost'] += cost; bd['tokens'] += tok",
-  "                dp = bd['providers'].setdefault(p, {'cost': 0.0, 'tokens': 0})",
-  "                dp['cost'] += cost; dp['tokens'] += tok",
-  "        if rname in ('30d', '90d'):",
-  "            for pid, bp in by_prov.items():",
-  "                if distinct.get(pid):",
-  "                    bp['sessions'] = distinct[pid]",
-  "        provs = sorted(by_prov.values(), key=lambda x: (-x['cost'], -x['tokens']))",
-  "        models = sorted(by_model.values(), key=lambda x: (-x['cost'], -x['tokens']))",
-  "        days = [by_day[k] for k in sorted(by_day.keys())]",
-  "        ranges[rname] = {",
-  "            'cost': tot_cost,",
-  "            'cacheSavings': tot_cs,",
-  "            'sessions': sum(x['sessions'] for x in provs),",
-  "            'tokens': {'processed': tot_u + tot_c + tot_cc + tot_o, 'cached': tot_c, 'uncached': tot_u, 'cacheCreate': tot_cc, 'output': tot_o, 'reasoning': tot_r},",
-  "            'providers': provs,",
-  "            'models': models[:30],",
-  "            'days': days,",
-  "        }",
-  "    return {'ok': True, 'source': 't3-summary', 'readAt': s.get('readAt'), 'sinceDay': s.get('sinceDay'), 'untilDay': until, 'ranges': ranges}",
-  "def build_from_opencode():",
-  "    base = os.environ.get('XDG_DATA_HOME') or os.path.join(home, '.local', 'share')",
-  "    p = os.path.join(base, 'opencode', 'opencode.db')",
-  "    if not os.path.exists(p):",
-  "        return None",
-  "    con = sqlite3.connect(Path(p).as_uri() + '?mode=ro', uri=True, timeout=2)",
-  "    cur = con.cursor()",
-  "    tables = set(r[0] for r in cur.execute(\"select name from sqlite_master where type='table'\"))",
-  "    table = 'session_v2' if 'session_v2' in tables else ('session' if 'session' in tables else None)",
-  "    if not table:",
-  "        con.close()",
-  "        return None",
-  "    now = int(time.time() * 1000)",
-  "    ranges = {}",
-  "    for rname, days_back in [('24h', 1), ('7d', 7), ('30d', 30), ('90d', 90)]:",
-  "        cut = now - days_back * 86400000",
-  "        row = cur.execute('select count(*), coalesce(sum(tokens_input),0), coalesce(sum(tokens_output),0), coalesce(sum(tokens_cache_read),0), coalesce(sum(tokens_cache_write),0), coalesce(sum(tokens_reasoning),0), coalesce(sum(cost),0) from ' + table + ' where time_updated >= ?', (cut,)).fetchone()",
-  "        u, o, c, cc, r, cost = int(row[1]), int(row[2]), int(row[3]), int(row[4]), int(row[5]), float(row[6])",
-  "        tok = u + o + c + cc",
-  "        provs = [{'id': 'opencode', 'sessions': int(row[0]), 'tokens': tok, 'cost': cost}] if row[0] else []",
-  "        mrows = cur.execute('select model, coalesce(sum(tokens_input+tokens_output+tokens_cache_read+tokens_cache_write),0) as tok, coalesce(sum(cost),0) as cost from ' + table + ' where time_updated >= ? group by model order by cost desc, tok desc limit 20', (cut,)).fetchall()",
-  "        models = []",
-  "        for mr in mrows:",
-  "            mid = mr[0] or 'unknown'",
-  "            try:",
-  "                mj = json.loads(mid)",
-  "                if isinstance(mj, dict): mid = mj.get('id') or mj.get('modelID') or mid",
-  "            except Exception: pass",
-  "            models.append({'provider': 'opencode', 'model': mid, 'tokens': int(mr[1]), 'cost': float(mr[2]), 'priced': float(mr[2]) > 0})",
-  "        ranges[rname] = {'cost': cost, 'cacheSavings': 0.0, 'sessions': int(row[0]), 'tokens': {'processed': tok, 'cached': c, 'uncached': u, 'cacheCreate': cc, 'output': o, 'reasoning': r}, 'providers': provs, 'models': models, 'days': []}",
-  "    con.close()",
-  "    return {'ok': True, 'source': 'opencode-db', 'readAt': None, 'sinceDay': None, 'untilDay': datetime.now().strftime('%Y-%m-%d'), 'ranges': ranges}",
-  "try:",
-  "    res = build_from_summary(sp) if os.path.exists(sp) else None",
-  "    if not res:",
-  "        res = build_from_opencode()",
-  "    if not res:",
-  "        print(json.dumps({'ok': False, 'error': 'missing'}))",
-  "    else:",
-  "        print(json.dumps(res))",
-  "except Exception as e:",
-  "    print(json.dumps({'ok': False, 'error': str(e)}))",
-].join("\n");
-
+// Standalone, cross-platform usage aggregator (Linux / macOS / Windows).
+// Zero dependency on T3 Code: reads directly from local harness stores:
+// - OpenCode SQLite DB (tokens, cost, models, daily series)
+// - Codex session JSONL logs (tokens, models, daily series)
 // Fetch per-provider live limits and local subprovider stats:
 // - Antigravity: `agy usage --json` (command.data.groups)
 // - Codex: latest `payload.rate_limits` in ~/.codex/sessions/**/*.jsonl
@@ -338,9 +220,20 @@ const LIMITS_SCRIPT = [
   "        errors.append({'provider': 'Codex', 'message': str(e)})",
   "# 3. OpenCode subproviders (opencode-go, zai, openrouter, aria-router, etc.)",
   "try:",
-  "    base = os.environ.get('XDG_DATA_HOME') or os.path.join(home, '.local', 'share')",
-  "    op_db = os.path.join(base, 'opencode', 'opencode.db')",
-  "    if os.path.exists(op_db):",
+  "    def find_opencode_db():",
+  "        cands = []",
+  "        xdg = os.environ.get('XDG_DATA_HOME')",
+  "        if xdg: cands.append(os.path.join(xdg, 'opencode', 'opencode.db'))",
+  "        cands.append(os.path.join(home, '.local', 'share', 'opencode', 'opencode.db'))",
+  "        cands.append(os.path.join(home, 'Library', 'Application Support', 'opencode', 'opencode.db'))",
+  "        for envk in ('LOCALAPPDATA', 'APPDATA'):",
+  "            v = os.environ.get(envk)",
+  "            if v: cands.append(os.path.join(v, 'opencode', 'opencode.db'))",
+  "        for c in cands:",
+  "            if c and os.path.exists(c): return c",
+  "        return None",
+  "    op_db = find_opencode_db()",
+  "    if op_db:",
   "        con = sqlite3.connect(Path(op_db).as_uri() + '?mode=ro', uri=True, timeout=2)",
   "        now_ms = int(time.time() * 1000)",
   "        cut24 = now_ms - 86400000",
@@ -543,7 +436,8 @@ export default class T3Tools extends View {
           const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: loc.cwd, on: loc.on, timeout: 10000 }).catch(() => null);
           if (req !== this.req) return;
           if (top?.code === 0 && top.stdout.trim()) scanRoot = top.stdout.trim();
-          const disc = await exec("python3", ["-c", DISCOVER_REPOS_SCRIPT, scanRoot], { cwd: scanRoot, on: loc.on, timeout: 15000 }).catch(() => null);
+          const py = await pythonCommand(loc.on);
+          const disc = await exec(py.cmd, [...py.prefix, "-c", DISCOVER_REPOS_SCRIPT, scanRoot], { cwd: scanRoot, on: loc.on, timeout: 15000 }).catch(() => null);
           if (req !== this.req) return;
           if (disc?.code === 0) {
             try {
@@ -731,20 +625,21 @@ export default class T3Tools extends View {
     const req = ++this.req;
     cx.spawn(async (cx) => {
       try {
+        const py = await pythonCommand();
         const [uRes, lRes] = await Promise.all([
-          exec("python3", ["-c", USAGE_SCRIPT], { timeout: 15000 }).catch((e) => ({ code: -1, stderr: String(e?.message ?? e) })),
-          exec("python3", ["-c", LIMITS_SCRIPT], { timeout: 35000 }).catch(() => ({ code: -1, stdout: "" })),
+          exec(py.cmd, [...py.prefix, appHome() + "/mods/t3-tools/usage_scan.py"], { timeout: 45000 }).catch((e) => ({ code: -1, stderr: String(e?.message ?? e) })),
+          exec(py.cmd, [...py.prefix, "-c", LIMITS_SCRIPT], { timeout: 35000 }).catch(() => ({ code: -1, stdout: "" })),
         ]);
         if (req !== this.req) return;
         if (uRes.code !== 0) {
-          const msg = (uRes.stderr || uRes.stdout || "").trim().split("\n").pop() || `python3 exited with code ${uRes.code}`;
+          const msg = (uRes.stderr || uRes.stdout || "").trim().split("\n").pop() || `python exited with code ${uRes.code}`;
           throw new Error(msg);
         }
         let parsed;
         try { parsed = JSON.parse(uRes.stdout.trim() || "{}"); }
         catch { throw new Error("Could not read usage data."); }
         if (!parsed || !parsed.ok) {
-          if (parsed?.error === "missing") throw new Error("No usage data found (~/.t3/userdata/usage-summary-cache-v1.json or ~/.local/share/opencode/opencode.db).");
+          if (parsed?.error === "missing") throw new Error("No local usage data found yet (OpenCode, Codex, or Antigravity).");
           throw new Error(String(parsed?.error ?? "Unknown error while reading usage."));
         }
         this.usage = parsed;

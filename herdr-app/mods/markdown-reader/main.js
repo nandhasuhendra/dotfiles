@@ -1,13 +1,48 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, Editor, EditorState, TextView } from "gpui-base";
-import { theme, props, focused, panes, spaces, home, readTextFile, exec, run, closeOverlay, shared, setShared } from "herdr";
+import { theme, props, focused, panes, spaces, home, appHome, window, readTextFile, exec, run, closeOverlay, shared, setShared } from "herdr";
 import { indexMarkdown, listFolder } from "./files.js";
 import { clean, resolvePath, rankFiles, isMarkdown } from "./search.js";
 
 const MAX_BYTES = 1024 * 1024;
-const MERMAID_SCRIPT = () => clean(home()) + "/.config/herdr-app/mods/markdown-reader/render_mermaid.mjs";
+const MERMAID_SCRIPT = () => clean(appHome()) + "/mods/markdown-reader/render_mermaid.mjs";
 const MERMAID_CACHE_REL = "mods/markdown-reader/cache";
-const MERMAID_CACHE = () => clean(home()) + "/.config/herdr-app/" + MERMAID_CACHE_REL;
+const MERMAID_CACHE = () => clean(appHome()) + "/" + MERMAID_CACHE_REL;
+const psQuote = (text) => "'" + String(text ?? "").replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&") + "'";
+
+// Open a URL or file with the OS default application. On Windows the path is
+// passed as a quoted PowerShell literal instead of through `cmd /c start`.
+function openExternal(target) {
+  const plat = window()?.platform;
+  const p = plat === "macos"
+    ? exec("open", [target], { timeout: 5000 })
+    : plat === "windows"
+    ? exec("powershell", ["-NoProfile", "-Command", "Start-Process " + psQuote(target)], { timeout: 8000 })
+    : exec("xdg-open", [target], { timeout: 5000 });
+  p.catch(() => {});
+}
+
+// Locate Node.js once; a macOS GUI launch may not include Homebrew's folder in
+// PATH, and nvm/Volta installs live outside the default PATH too.
+let nodeProbe = null;
+function nodeCommand() {
+  if (!nodeProbe) {
+    nodeProbe = (async () => {
+      const h = clean(home());
+      const candidates = window()?.platform === "windows"
+        ? ["node"]
+        : ["node", "/opt/homebrew/bin/node", "/usr/local/bin/node", h + "/.volta/bin/node", h + "/.local/bin/node"];
+      for (const cmd of candidates) {
+        try {
+          const r = await exec(cmd, ["-e", "console.log(process.versions.node.split('.')[0])"], { timeout: 5000 });
+          if (r.code === 0 && Number(String(r.stdout ?? "").trim()) >= 18) return cmd;
+        } catch { /* try the next path */ }
+      }
+      return "node";
+    })();
+  }
+  return nodeProbe;
+}
 
 function docPalette(mode) {
   const t = theme();
@@ -157,7 +192,7 @@ function renderInlineLight(text, doc, size, keyPrefix) {
               .text_size(size)
               .text_color(doc.ansi4)
               .cursor_pointer()
-              .on_click(() => exec("xdg-open", [m[2]], { timeout: 5000 }))
+              .on_click(() => openExternal(m[2]))
               .child(m[1]),
           ];
         }
@@ -683,8 +718,8 @@ export default class MarkdownReader extends View {
       this.mermaid.set(cacheKey, { status: "loading", path: outPath, relPath, error: null });
       cx.spawn(async cx2 => {
         try {
-          const script = 'mkdir -p "$2" && if [ ! -s "$3" ]; then tmp=$(mktemp) && printf "%s" "$4" > "$tmp" && node "$1" "$tmp" "$3" "$5"; rc=$?; rm -f "$tmp"; [ $rc -ne 0 ] && exit $rc; fi && python3 -c \'import struct,sys; d=open(sys.argv[1],"rb").read(24); w,h=struct.unpack(">II",d[16:24]); print(w,h)\' "$3"';
-          const r = await exec("sh", ["-c", script, "sh", MERMAID_SCRIPT(), MERMAID_CACHE(), outPath, part.code, mode], { timeout: 30000 });
+          const node = await nodeCommand();
+          const r = await exec(node, [MERMAID_SCRIPT(), "--out", outPath, "--mode", mode, "--code", part.code], { timeout: 30000 });
           if (r.code === 0) {
             const nums = (r.stdout || "").trim().split(/\s+/).map(Number);
             const w = nums[0] > 0 ? nums[0] : 0;
@@ -734,9 +769,7 @@ export default class MarkdownReader extends View {
             state?.status === "error" ? "Mermaid · render error" :
             "Mermaid diagram"
           ))
-          .when(ready, el => el.child(this.btn(`mm-open-${part.hash}`, "Open PNG", t, () => {
-            exec("xdg-open", [state.path], { timeout: 5000 });
-          })))
+          .when(ready, el => el.child(this.btn(`mm-open-${part.hash}`, "Open PNG", t, () => openExternal(state.path))))
           .child(this.btn(`mm-toggle-${part.hash}`, showCode ? "Chart" : "Code", t, cx2 => {
             if (this.mermaidCode.has(part.hash)) this.mermaidCode.delete(part.hash);
             else this.mermaidCode.add(part.hash);

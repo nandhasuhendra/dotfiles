@@ -14,8 +14,12 @@ function icon(p, size, color) {
 
 function folder(cwd) {
   if (!cwd) return "";
-  const h = home();
-  return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
+  const norm = (p) => String(p ?? "").replaceAll("\\", "/").replace(/\/+$/, "");
+  const c = norm(cwd), h = norm(home());
+  const cl = c.toLowerCase(), hl = h.toLowerCase();
+  if (cl === hl) return "~";
+  if (cl.startsWith(hl + "/")) return "~" + c.slice(h.length);
+  return cwd;
 }
 
 function programInk(base, background) {

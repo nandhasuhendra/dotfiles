@@ -4,8 +4,30 @@
 // - Flat seamless chrome matching the Meherdr top bar and pane headers.
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, exec, home, keys, layout, openOverlay, props, run, setAgentOrder, setShared, shared, spaces, panes, settings, terminals, theme, updates, window, checking } from "herdr";
+import { agents, appHome, exec, home, keys, layout, openOverlay, props, run, setAgentOrder, setShared, shared, spaces, panes, settings, terminals, theme, updates, window, checking } from "herdr";
 import { findNode, hideSidebar } from "./sidebar.js";
+
+// Probe Python once for the local title resolver: python3/python on Unix-like
+// systems, including the `py -3` launcher on Windows.
+let pythonProbe = null;
+function pythonCommand() {
+  if (!pythonProbe) {
+    pythonProbe = (async () => {
+      const localWindows = window()?.platform === "windows";
+      const candidates = localWindows
+        ? [["py", ["-3"]], ["python", []], ["python3", []]]
+        : [["python3", []], ["python", []]];
+      for (const [cmd, prefix] of candidates) {
+        try {
+          const r = await exec(cmd, [...prefix, "-c", "import sys; print(sys.version_info[0])"], { timeout: 5000 });
+          if (r.code === 0 && String(r.stdout ?? "").trim().startsWith("3")) return { cmd, prefix };
+        } catch { /* try the next interpreter */ }
+      }
+      return localWindows ? { cmd: "python", prefix: [] } : { cmd: "python3", prefix: [] };
+    })();
+  }
+  return pythonProbe;
+}
 
 function toggleSideFull() {
   const root = layout();
@@ -44,13 +66,28 @@ const PALETTE = ["ansi5", "ansi6", "ansi4", "ansi3", "ansi2", "ansi1"];
 // Read-only Python helper that maps workspace directories to active conversation
 // titles from Antigravity CLI and OpenCode local databases.
 const RESOLVE_TITLES_SCRIPT = [
-  "import os, json, sqlite3",
+  "import os, sys, json, sqlite3",
   "from pathlib import Path",
   "home = os.path.expanduser('~')",
   "agy = {}",
   "opencode = {}",
   "agy_usage = {}",
   "opencode_usage = {}",
+  "sessions = {}",
+  "try:",
+  "    if os.name == 'nt':",
+  "        sdir = os.path.join(os.environ.get('LOCALAPPDATA') or os.environ.get('APPDATA') or home, 'meherdr')",
+  "    elif sys.platform == 'darwin':",
+  "        sdir = os.path.join(home, 'Library', 'Caches', 'meherdr')",
+  "    else:",
+  "        sdir = os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.join(home, '.cache'), 'meherdr')",
+  "    sp = os.path.join(sdir, 'antigravity-sessions-v1.json')",
+  "    if os.path.exists(sp):",
+  "        raw_s = json.load(open(sp))",
+  "        if isinstance(raw_s, dict) and isinstance(raw_s.get('sessions'), dict):",
+  "            sessions = raw_s['sessions']",
+  "except Exception:",
+  "    pass",
   "try:",
   "    lc_path = os.path.join(home, '.gemini', 'antigravity-cli', 'cache', 'last_conversations.json')",
   "    meta_path = os.path.join(home, '.gemini', 'antigravity-cli', 'cache', 'conversation_metadata.json')",
@@ -73,6 +110,10 @@ const RESOLVE_TITLES_SCRIPT = [
   "            continue",
   "        rp = os.path.realpath(d)",
   "        cid_by_dir[rp] = cid",
+  "        s_usage = sessions.get(cid) or {}",
+  "        s_tok = int(s_usage.get('tokens') or 0) if isinstance(s_usage, dict) else 0",
+  "        if s_tok > 0:",
+  "            agy_usage[rp] = {'tokens': s_tok, 'cost': 0}",
   "        title = None",
   "        entry = convs.get(cid)",
   "        if isinstance(entry, dict):",
@@ -81,31 +122,23 @@ const RESOLVE_TITLES_SCRIPT = [
   "            title = db_titles.get(cid)",
   "        if title:",
   "            agy[rp] = str(title).strip()",
-  "    ag_cache = os.path.join(home, '.t3', 'userdata', 'usage-antigravity-cache-v1.json')",
-  "    if cid_by_dir and os.path.exists(ag_cache):",
-  "        raw_u = json.load(open(ag_cache))",
-  "        dbs = raw_u.get('databases') or {}",
-  "        tok_by_cid = {}",
-  "        wanted = set(cid_by_dir.values())",
-  "        for dbp, val in dbs.items():",
-  "            base = os.path.basename(dbp)",
-  "            cid = base[:-3] if base.endswith('.db') else base",
-  "            if cid in wanted:",
-  "                tot = 0",
-  "                for r in (val.get('c') or []):",
-  "                    if len(r) >= 7:",
-  "                        tot += int(r[3] or 0) + int(r[4] or 0) + int(r[5] or 0) + int(r[6] or 0)",
-  "                if tot > 0:",
-  "                    tok_by_cid[cid] = tot",
-  "        for rp, cid in cid_by_dir.items():",
-  "            if cid in tok_by_cid:",
-  "                agy_usage[rp] = {'tokens': tok_by_cid[cid], 'cost': 0}",
   "except Exception:",
   "    pass",
   "try:",
-  "    base = os.environ.get('XDG_DATA_HOME') or os.path.join(home, '.local', 'share')",
-  "    op_db = os.path.join(base, 'opencode', 'opencode.db')",
-  "    if os.path.exists(op_db):",
+  "    def find_opencode_db():",
+  "        cands = []",
+  "        xdg = os.environ.get('XDG_DATA_HOME')",
+  "        if xdg: cands.append(os.path.join(xdg, 'opencode', 'opencode.db'))",
+  "        cands.append(os.path.join(home, '.local', 'share', 'opencode', 'opencode.db'))",
+  "        cands.append(os.path.join(home, 'Library', 'Application Support', 'opencode', 'opencode.db'))",
+  "        for envk in ('LOCALAPPDATA', 'APPDATA'):",
+  "            v = os.environ.get(envk)",
+  "            if v: cands.append(os.path.join(v, 'opencode', 'opencode.db'))",
+  "        for c in cands:",
+  "            if c and os.path.exists(c): return c",
+  "        return None",
+  "    op_db = find_opencode_db()",
+  "    if op_db:",
   "        con = sqlite3.connect(Path(op_db).as_uri() + '?mode=ro', uri=True, timeout=1)",
   "        cur = con.cursor()",
   "        tables = set(r[0] for r in cur.execute(\"select name from sqlite_master where type='table'\"))",
@@ -408,11 +441,29 @@ export default class T3Side extends View {
     if (checking()) return;
     if (this.part === "list") {
       this.refreshTitles(cx);
+      this.refreshUsage(cx);
       cx.timer.every(10000, (cx) => {
         if (window()?.visible) this.refreshTitles(cx);
       });
+      cx.timer.every(60000, (cx) => {
+        if (window()?.visible) this.refreshUsage(cx);
+      });
     }
     cx.timer.every(30000, (cx) => { if (window()?.visible) cx.notify(); });
+  }
+
+  refreshUsage(cx) {
+    if (checking() || this.scanningUsage) return;
+    this.scanningUsage = true;
+    cx.spawn(async () => {
+      try {
+        const py = await pythonCommand();
+        await exec(py.cmd, [...py.prefix, appHome() + "/mods/t3-tools/usage_scan.py"], { timeout: 45000 });
+      } catch {
+      } finally {
+        this.scanningUsage = false;
+      }
+    });
   }
 
   refreshTitles(cx) {
@@ -420,7 +471,8 @@ export default class T3Side extends View {
     this.loadingTitles = true;
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("python3", ["-c", RESOLVE_TITLES_SCRIPT], { timeout: 6000 });
+        const py = await pythonCommand();
+        const r = await exec(py.cmd, [...py.prefix, "-c", RESOLVE_TITLES_SCRIPT], { timeout: 6000 });
         if (r.code === 0 && r.stdout.trim()) {
           const parsed = JSON.parse(r.stdout.trim());
           if (parsed && typeof parsed === "object") {
@@ -441,7 +493,16 @@ export default class T3Side extends View {
   }
 
   top(t) {
-    const mac = window()?.platform === "macos";
+    const w = window();
+    const mac = w?.platform === "macos";
+    const root = layout();
+    const tl = Array.isArray(root?.traffic_lights) ? root.traffic_lights : [12, 16];
+    const zoom = settings().zoom || 1;
+    // Match the shipped macOS titlebar: leave room for the system traffic
+    // lights at the layout's declared position, scaled with the app zoom.
+    const lightsPad = mac && w?.titlebar === "none" && !w.fullscreen
+      ? Math.max(10, Math.ceil(((Number(tl[0]) || 0) + 64) / zoom))
+      : 10;
     const hint = formatShortcut(keys().find((k) => k.section === "global" && k.action === "app.palette")?.keys, mac);
     const iconButton = (id, icon, tip, action) => h_flex().id(id).size(26).flex_none().items_center().justify_center().rounded(5)
       .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip(tip)
@@ -452,7 +513,7 @@ export default class T3Side extends View {
         const logical = Math.round(width / (settings().zoom || 1));
         if (logical > 0 && logical !== shared("t3.sideW")) setShared("t3.sideW", logical);
       })
-      .child(h_flex().h(42).items_center().gap(8).px(10).when(mac, (el) => el.pl(74)).border_b(1).border_color(t.border)
+      .child(h_flex().h(42).items_center().gap(8).pl(lightsPad).pr(10).border_b(1).border_color(t.border)
         .child(image("frame/welcome/herdr.png").size(18).rounded(4).flex_none())
         .child(div().text_size(13.2).font_semibold().text_color(t.foreground).child("Meherdr"))
         .child(div().flex_1())
