@@ -2,3 +2,4 @@ lazy-lock.json
 openspec/
 __pycache__/
 *.pyc
+herdr-app/shared.json

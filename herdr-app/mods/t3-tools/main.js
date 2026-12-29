@@ -146,8 +146,17 @@ const LIMITS_SCRIPT = [
   "    if mins <= 10500: return 'Weekly'",
   "    if mins >= 40000: return 'Monthly'",
   "    return f'{round(mins/60)}h'",
+  "def find_bin(name):",
+  "    found = shutil.which(name)",
+  "    if found: return found",
+  "    if os.name != 'nt':",
+  "        for d in ('/opt/homebrew/bin', '/usr/local/bin', os.path.join(home, '.local', 'bin'), os.path.join(home, '.volta', 'bin')):",
+  "            cand = os.path.join(d, name)",
+  "            if os.path.isfile(cand) and os.access(cand, os.X_OK):",
+  "                return cand",
+  "    return None",
   "# 1. Antigravity",
-  "agy = shutil.which('agy')",
+  "agy = find_bin('agy')",
   "if agy:",
   "    try:",
   "        env = dict(os.environ)",
@@ -192,7 +201,7 @@ const LIMITS_SCRIPT = [
   "    except Exception as e:",
   "        errors.append({'provider': 'Antigravity', 'message': str(e)})",
   "# 2. Codex (only if installed; reads latest payload.rate_limits from session logs)",
-  "if shutil.which('codex'):",
+  "if find_bin('codex'):",
   "    try:",
   "        cfiles = sorted(glob.glob(os.path.join(home, '.codex', 'sessions', '**', '*.jsonl'), recursive=True), key=lambda p: os.path.getmtime(p), reverse=True)",
   "        codex_rl = None",
@@ -631,27 +640,32 @@ export default class T3Tools extends View {
           exec(py.cmd, [...py.prefix, "-c", LIMITS_SCRIPT], { timeout: 35000 }).catch(() => ({ code: -1, stdout: "" })),
         ]);
         if (req !== this.req) return;
-        if (uRes.code !== 0) {
-          const msg = (uRes.stderr || uRes.stdout || "").trim().split("\n").pop() || `python exited with code ${uRes.code}`;
-          throw new Error(msg);
-        }
-        let parsed;
-        try { parsed = JSON.parse(uRes.stdout.trim() || "{}"); }
-        catch { throw new Error("Could not read usage data."); }
-        if (!parsed || !parsed.ok) {
-          if (parsed?.error === "missing") throw new Error("No local usage data found yet (OpenCode, Codex, or Antigravity).");
-          throw new Error(String(parsed?.error ?? "Unknown error while reading usage."));
-        }
-        this.usage = parsed;
+        // Parse limits independently so live quotas and alert clearing still run
+        // even if usage_scan.py finds no local history or fails.
         if (lRes.code === 0 && lRes.stdout?.trim()) {
           try {
             const lp = JSON.parse(lRes.stdout.trim());
             if (lp && lp.ok) this.limits = lp;
           } catch { /* ignore limits parse error */ }
         }
+        let nextUsage = null;
+        let nextError = null;
+        if (uRes.code !== 0) {
+          nextError = (uRes.stderr || uRes.stdout || "").trim().split("\n").pop() || `python exited with code ${uRes.code}`;
+        } else {
+          let parsed = null;
+          try { parsed = JSON.parse(uRes.stdout.trim() || "{}"); }
+          catch { nextError = "Could not read usage data."; }
+          if (!nextError) {
+            if (parsed && parsed.ok) nextUsage = parsed;
+            else if (parsed?.error === "missing") nextError = "No local usage data found on this machine yet.";
+            else nextError = String(parsed?.error ?? "Unknown error while reading usage.");
+          }
+        }
+        this.usage = nextUsage;
+        this.error = nextError;
         this.loaded = true;
-        this.error = null;
-        this.evaluateUsageAlert(parsed, this.limits);
+        this.evaluateUsageAlert(this.usage, this.limits);
       } catch (e) {
         if (req !== this.req) return;
         this.error = String(e?.message ?? e);
@@ -1222,15 +1236,15 @@ export default class T3Tools extends View {
       content = this.usageSearchBody(t);
     } else if (this.loading && !this.loaded) {
       content = [loadingState(t, "Reading usage data…")];
-    } else if (!this.loaded && !this.usage) {
-      content = [stateBox(t, {
-        icon: "mods/t3-tools/usage.svg", tone: this.error ? "error" : "muted",
-        title: this.error ? "Couldn't read usage" : "Read usage",
-        body: this.error ?? "Usage is read from local provider caches with nothing sent anywhere.",
-        action: "Retry", id: "t3-usage-retry", onAction: (_e, cx) => this.refreshUsage(cx),
-      })];
     } else if (this.mode === "limits") {
       content = this.usageLimitsContent(t);
+    } else if (!this.usage) {
+      content = [stateBox(t, {
+        icon: "mods/t3-tools/usage.svg", tone: this.error ? "error" : "muted",
+        title: this.error ? "Couldn't read usage" : "No usage data",
+        body: this.error ?? "Usage is read from local provider stores with nothing sent anywhere.",
+        action: "Retry", id: "t3-usage-retry", onAction: (_e, cx) => this.refreshUsage(cx),
+      })];
     } else {
       content = this.usageCostTokensContent(t, this.mode === "tokens" ? "tokens" : "cost");
     }
