@@ -6,7 +6,7 @@ import { clean, resolvePath, rankFiles, isMarkdown } from "./search.js";
 
 const MAX_BYTES = 1024 * 1024;
 const MERMAID_SCRIPT = () => clean(appHome()) + "/mods/markdown-reader/render_mermaid.mjs";
-const MERMAID_CACHE_REL = "mods/markdown-reader/cache";
+const MERMAID_CACHE_REL = "data/markdown-reader/cache";
 const MERMAID_CACHE = () => clean(appHome()) + "/" + MERMAID_CACHE_REL;
 const psQuote = (text) => "'" + String(text ?? "").replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&") + "'";
 

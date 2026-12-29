@@ -39,6 +39,30 @@ if (code === null || !outPng) {
   process.exit(2);
 }
 
+// Fast path: reuse an existing valid PNG cache without launching Chromium.
+function readPngSize(filePath) {
+  try {
+    const fd = fs.openSync(filePath, "r");
+    const buf = Buffer.alloc(24);
+    const n = fs.readSync(fd, buf, 0, 24, 0);
+    fs.closeSync(fd);
+    if (n === 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+      const w = buf.readUInt32BE(16);
+      const h = buf.readUInt32BE(20);
+      if (w > 0 && h > 0) return [w, h];
+    }
+  } catch {}
+  return null;
+}
+
+if (fs.existsSync(outPng)) {
+  const cached = readPngSize(outPng);
+  if (cached) {
+    console.log(`${cached[0]} ${cached[1]}`);
+    process.exit(0);
+  }
+}
+
 function platformCacheRoot() {
   if (process.platform === "win32") {
     return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "herdr-mermaid");
