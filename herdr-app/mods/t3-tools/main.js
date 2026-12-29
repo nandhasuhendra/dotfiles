@@ -197,7 +197,7 @@ const LIMITS_SCRIPT = [
   "        cfiles = sorted(glob.glob(os.path.join(home, '.codex', 'sessions', '**', '*.jsonl'), recursive=True), key=lambda p: os.path.getmtime(p), reverse=True)",
   "        codex_rl = None",
   "        for fp in cfiles[:20]:",
-  "            with open(fp, 'r', errors='ignore') as f:",
+  "            with open(fp, 'r', encoding='utf-8', errors='ignore') as f:",
   "                for line in f:",
   "                    if 'rate_limits' in line:",
   "                        try:",

@@ -764,7 +764,7 @@ def main():
                 last_tot = None
                 model = "codex"
                 day = datetime.fromtimestamp(os.path.getmtime(fp)).strftime("%Y-%m-%d")
-                with open(fp, "r", errors="ignore") as handle:
+                with open(fp, "r", encoding="utf-8", errors="ignore") as handle:
                     for line in handle:
                         if "token_count" not in line and "turn_context" not in line:
                             continue

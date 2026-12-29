@@ -112,7 +112,7 @@ export default class MeherdrPane extends View {
         .hover((s) => s.bg(hexAlpha(t.accent, "38"))).tooltip("Show all panes")
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); run("pane.zoom", { pane }); })
-        .child(svg("mods/pane/unzoom.svg").size(11))
+        .child(svg("mods/pane/unzoom.svg").size(11).text_color(t.accent))
         .child(`Zoomed · ${tabPanes.length}`)))
       .child(h_flex().flex_1().min_w(0).gap(6).items_center()
         .when(Boolean(pathText), (el) => el.child(div().min_w(0).truncate().text_size(11.3).text_color(t.dim).child(pathText)))

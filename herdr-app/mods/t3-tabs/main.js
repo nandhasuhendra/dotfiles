@@ -116,8 +116,12 @@ export default class Tabs extends View {
     if (!panel) return;
     if (shared("t3.full")) {
       setShared("t3.full", false);
+      const zoom = settings().zoom || 1;
+      const workW = this.rowWidth ? Math.round(this.rowWidth / zoom) : Number(shared("t3.workW")) || 1200;
+      const saved = Number(shared("t3.panelPx")) || 440;
+      const clamped = workW > 0 ? Math.min(saved, Math.max(300, workW - 280)) : saved;
       run("layout.show", { id: "main" });
-      run("layout.resize", { id: "panel", px: Number(shared("t3.panelPx")) || 440 });
+      run("layout.resize", { id: "panel", px: clamped });
     } else {
       if (panel.size?.px && panel.size.px < 1000) setShared("t3.panelPx", panel.size.px);
       setShared("t3.full", true);
@@ -193,8 +197,8 @@ export default class Tabs extends View {
     }
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
-    const showLabels = rowWidth >= 900;
-    const compact = rowWidth < 460;
+    const showLabels = rowWidth >= 1080;
+    const compact = rowWidth < 520;
     const left = Math.max(compact ? 4 : 6, lightsPadding);
     const right = compact ? 4 : 8;
 
@@ -206,7 +210,7 @@ export default class Tabs extends View {
 
     // Reserve the measured width of the tool strip, the new-tab button and
     // window controls so the active tab doesn't push the toolbar off screen.
-    const tabWidth = Math.max(120, rowWidth - left - right - (showLabels ? 600 : 300) - (w?.buttons ? 96 : 0));
+    const tabWidth = Math.max(120, rowWidth - left - right - (showLabels ? 650 : 290) - (w?.buttons ? 96 : 0));
     const narrowTab = tabWidth < 145;
 
     // Flat, seamless tab strip: crisp active background flush with top bar + thin bottom accent bar.
@@ -303,7 +307,7 @@ export default class Tabs extends View {
               )
               .on_mouse_down("left", stop)
               .on_click((_e, cx) => { this.togglePanel(p.id, panel, activeTool); cx.notify(); })
-              .child(svg(p.icon).size(13.5).flex_none().when(on, (el) => el.text_color(t.accent)).when(!on && hasUsageBadge, (el) => el.text_color(t.blocked)))
+              .child(svg(p.icon).size(13.5).flex_none().text_color(on ? t.accent : hasUsageBadge ? t.blocked : t.muted))
               .when(showLabels, (el) => el.child(div().text_size(11.6).child(p.label)))
               .when(hasInboxBadge, (el) => el.child(div().h(15).min_w(15).px(4).flex_none().flex().items_center().justify_center().rounded(8)
                 .bg(t.blocked).text_color("#11111b").text_size(9.5).font_semibold().child(String(inboxCount))))
@@ -318,7 +322,7 @@ export default class Tabs extends View {
                 .tooltip(shared("t3.full") ? "Restore right sidebar size" : "Expand right sidebar to full width")
                 .on_mouse_down("left", stop)
                 .on_click((_e, cx) => { this.toggleFull(panel); cx.notify(); })
-                .child(svg(shared("t3.full") ? "mods/pane/unzoom.svg" : "mods/pane/zoom.svg").size(14.5)),
+                .child(svg(shared("t3.full") ? "mods/pane/unzoom.svg" : "mods/pane/zoom.svg").size(14.5).text_color(shared("t3.full") ? t.accent : t.muted)),
             ]),
             h_flex().id("topbar-panel-toggle").h(26).w(26).flex_none().items_center().justify_center().rounded(5).cursor_pointer()
               .text_color(panel.hidden ? t.muted : t.foreground).hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -338,7 +342,7 @@ export default class Tabs extends View {
                 }
                 cx.notify();
               })
-              .child(svg("mods/workspace-chrome/sidebar.svg").size(14.5)),
+              .child(svg("mods/workspace-chrome/sidebar.svg").size(14.5).text_color(panel.hidden ? t.muted : t.foreground)),
           ]))
       : null;
 
@@ -357,7 +361,7 @@ export default class Tabs extends View {
         .child(Button.new("restore-sidebar").size(28).flex_none().flex().items_center().justify_center().rounded(5)
           .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).focus((s) => s.bg(t.selected))
           .accessibility_label("Show sidebar").tooltip("Show sidebar").on_mouse_down("left", stop)
-          .on_click(toggleSidebar).child(svg("mods/workspace-chrome/sidebar.svg").size(14.5)))))
+          .on_click(toggleSidebar).child(svg("mods/workspace-chrome/sidebar.svg").size(14.5).text_color(t.muted)))))
       .when(hiddenLeft.length > 0, (el) => el.child(more("left", hiddenLeft)))
       .child(div().relative().flex_initial().min_w(0).h_full()
         .child(h_flex().id("tab-scroll").h_full().items_center().overflow_x_scroll().track_scroll(this.scroll)
