@@ -7,7 +7,7 @@ This is a standalone, opt-in engineering workflow for Google's Antigravity CLI. 
 | OMP concept | Antigravity implementation |
 | --- | --- |
 | `/work-*`, `/review-*`, `/security-audit` | Agent Skills, automatically exposed as slash commands |
-| OMP custom agents | `.agents/agents/*.md` in this source tree; installed globally |
+| OMP custom agents | `agents/*.md` in this source tree; installed globally to `~/.gemini/config/agents/` |
 | OMP RULES/rules | A compact global `AGENTS.md` activation contract |
 | OMP MCP config | Antigravity `mcp_config.json` (Context7 + Playwright) |
 | Installer | `install-antigravity.sh` |
@@ -63,10 +63,9 @@ The complete Cloudflare `security-audit` skill, companion prompts, JSON schema, 
 
 After install:
 ```bash
-agy agents
-agy skills
+agy agent
 agy mcp list
 ```
-Then open a fresh CLI session and try `/work-status` in a repository with an OpenSpec change. Review the generated plan before using `/work-build`.
+`agy agent` should list the global custom agents (they are also selectable with `agy --agent <name>` or `/agents`). Then open a fresh CLI session and try `/work-status` in a repository with an OpenSpec change to verify skill loading. Review the generated plan before using `/work-build`.
 
 See [WORKFLOW-PARITY.md](WORKFLOW-PARITY.md) for the migration matrix and acceptance checklist.

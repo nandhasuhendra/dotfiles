@@ -19,8 +19,8 @@
 
 ## Acceptance checklist
 
-- [ ] `agy skills` lists every `work-*`, `review-*`, and `security-audit` skill.
-- [ ] `agy agents` lists all intended custom agents.
+- [ ] A fresh CLI session exposes every `work-*`, `review-*`, and `security-audit` skill (verify with `/work-status`).
+- [ ] `agy agent` lists all intended custom agents (also selectable with `agy --agent <name>`).
 - [ ] `agy mcp list` shows Context7 and Playwright connected.
 - [ ] `/work-spec` asks for Gate 1 and waits; it does not create artifacts before approval.
 - [ ] Gate 2 is unavailable until both independent design reviews PASS on the current fingerprint.
