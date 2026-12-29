@@ -10,12 +10,12 @@ const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").repla
 
 const PANELS = [
   { id: "inbox", label: "Inbox", icon: "mods/t3-tools/inbox.svg" },
-  { id: "pr", label: "PR", icon: "mods/t3-tools/pr.svg" },
-  { id: "issues", label: "Issues", icon: "mods/t3-tools/issue.svg" },
-  { id: "usage", label: "Usage", icon: "mods/t3-tools/usage.svg" },
-  { id: "docs", label: "Docs", icon: "mods/markdown-reader/book.svg" },
-  { id: "files", label: "Files", icon: "mods/files/file.svg" },
   { id: "changes", label: "Changes", icon: "mods/changes/changes.svg" },
+  { id: "pr", label: "Pull Request", icon: "mods/t3-tools/pr.svg" },
+  { id: "issues", label: "Issues", icon: "mods/t3-tools/issue.svg" },
+  { id: "files", label: "Files", icon: "mods/files/file.svg" },
+  { id: "docs", label: "Docs", icon: "mods/markdown-reader/book.svg" },
+  { id: "usage", label: "Usage", icon: "mods/t3-tools/usage.svg" },
 ];
 const PANEL_IDS = PANELS.map((p) => p.id);
 
@@ -204,7 +204,7 @@ export default class Tabs extends View {
       .hover((s) => danger ? s.bg(t.blocked + "33").text_color(t.blocked) : s.bg(t.hover).text_color(t.foreground))
       .cursor_pointer().accessibility_label(tip).tooltip(tip).on_mouse_down("left", stop).on_click(action).child(icon);
 
-    const tabWidth = Math.max(120, rowWidth - left - right - (showLabels ? 460 : 250) - (w?.buttons ? 96 : 0));
+    const tabWidth = Math.max(120, rowWidth - left - right - (showLabels ? 560 : 280) - (w?.buttons ? 96 : 0));
     const narrowTab = tabWidth < 145;
 
     // Flat, seamless tab strip: crisp active background flush with top bar + thin bottom accent bar.
@@ -273,6 +273,13 @@ export default class Tabs extends View {
     const dis = shared("t3.dismissed");
     const disMap = dis && typeof dis === "object" && !Array.isArray(dis) ? dis : {};
     const needCount = agents().filter((a) => (a.status === "blocked" || a.status === "done") && disMap[a.address] !== `${a.status}:${a.since ?? ""}`).length;
+    const rawAlerts = shared("t3.usageAlerts");
+    const usageAlerts = Array.isArray(rawAlerts) ? rawAlerts.filter((a) => a && Number(a.pct) >= 90) : [];
+    const rawAlert = shared("t3.usageAlert");
+    const usageAlert = usageAlerts.length
+      ? [...usageAlerts].sort((a, b) => Number(b.pct) - Number(a.pct))[0]
+      : (rawAlert && typeof rawAlert === "object" && Number(rawAlert.pct) >= 90 ? rawAlert : null);
+    const inboxCount = needCount + (usageAlerts.length || (usageAlert ? 1 : 0));
 
     const windowIcon = (name) => svg(`mods/tabs/win-${name}.svg`).size(windows && !compact ? 15 : 13.5);
 
@@ -281,18 +288,26 @@ export default class Tabs extends View {
       ? h_flex().flex_none().items_center().gap(2)
           .children(PANELS.map((p) => {
             const on = activeTool === p.id;
-            const hasBadge = p.id === "inbox" && needCount > 0;
+            const hasInboxBadge = p.id === "inbox" && inboxCount > 0;
+            const hasUsageBadge = p.id === "usage" && Boolean(usageAlert);
             return h_flex().id(`topbar-tool-${p.id}`).h(28).px(showLabels ? 8 : 7).flex_none().gap(5).items_center().rounded(5)
               .cursor_pointer()
               .when(on, (el) => el.bg(t.selected).text_color(t.foreground).font_medium())
               .when(!on, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
-              .accessibility_label(p.label).tooltip(on ? `Hide ${p.label}` : `Open ${p.label}`)
+              .accessibility_label(p.label).tooltip(
+                hasUsageBadge
+                  ? `${p.label}: ${usageAlerts.length > 1 ? usageAlerts.map((a) => `${a.provider} ${a.pct}%`).join(", ") : `${usageAlert.provider ? usageAlert.provider + " " : ""}${usageAlert.pct}%`}`
+                  : on ? `Hide ${p.label}` : `Open ${p.label}`
+              )
               .on_mouse_down("left", stop)
               .on_click((_e, cx) => { this.togglePanel(p.id, panel, activeTool); cx.notify(); })
-              .child(svg(p.icon).size(13.5).flex_none().when(on, (el) => el.text_color(t.accent)))
+              .child(svg(p.icon).size(13.5).flex_none().when(on, (el) => el.text_color(t.accent)).when(!on && hasUsageBadge, (el) => el.text_color(t.blocked)))
               .when(showLabels, (el) => el.child(div().text_size(11.6).child(p.label)))
-              .when(hasBadge, (el) => el.child(div().h(15).min_w(15).px(4).flex_none().flex().items_center().justify_center().rounded(8)
-                .bg(t.blocked).text_color("#11111b").text_size(9.5).font_semibold().child(String(needCount))));
+              .when(hasInboxBadge, (el) => el.child(div().h(15).min_w(15).px(4).flex_none().flex().items_center().justify_center().rounded(8)
+                .bg(t.blocked).text_color("#11111b").text_size(9.5).font_semibold().child(String(inboxCount))))
+              .when(hasUsageBadge, (el) => el.child(div().h(15).min_w(15).px(4).flex_none().flex().items_center().justify_center().rounded(8)
+                .bg(t.blocked).text_color("#11111b").text_size(9.5).font_semibold()
+                .child(usageAlerts.length > 1 ? `${usageAlerts.length}!` : `${Math.round(Number(usageAlert.pct))}%`)));
           }).concat([
             h_flex().id("topbar-full").h(26).w(26).flex_none().items_center().justify_center().rounded(5).cursor_pointer().ml(4)
               .text_color(shared("t3.full") ? t.accent : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))

@@ -49,6 +49,8 @@ const RESOLVE_TITLES_SCRIPT = [
   "home = os.path.expanduser('~')",
   "agy = {}",
   "opencode = {}",
+  "agy_usage = {}",
+  "opencode_usage = {}",
   "try:",
   "    lc_path = os.path.join(home, '.gemini', 'antigravity-cli', 'cache', 'last_conversations.json')",
   "    meta_path = os.path.join(home, '.gemini', 'antigravity-cli', 'cache', 'conversation_metadata.json')",
@@ -65,9 +67,12 @@ const RESOLVE_TITLES_SCRIPT = [
   "        for cid, title in con.execute('select conversation_id, title from conversation_summaries where title is not null and title != \"\"'):",
   "            db_titles[cid] = title",
   "        con.close()",
+  "    cid_by_dir = {}",
   "    for d, cid in lc.items():",
   "        if not cid:",
   "            continue",
+  "        rp = os.path.realpath(d)",
+  "        cid_by_dir[rp] = cid",
   "        title = None",
   "        entry = convs.get(cid)",
   "        if isinstance(entry, dict):",
@@ -75,7 +80,26 @@ const RESOLVE_TITLES_SCRIPT = [
   "        if not title:",
   "            title = db_titles.get(cid)",
   "        if title:",
-  "            agy[os.path.realpath(d)] = str(title).strip()",
+  "            agy[rp] = str(title).strip()",
+  "    ag_cache = os.path.join(home, '.t3', 'userdata', 'usage-antigravity-cache-v1.json')",
+  "    if cid_by_dir and os.path.exists(ag_cache):",
+  "        raw_u = json.load(open(ag_cache))",
+  "        dbs = raw_u.get('databases') or {}",
+  "        tok_by_cid = {}",
+  "        wanted = set(cid_by_dir.values())",
+  "        for dbp, val in dbs.items():",
+  "            base = os.path.basename(dbp)",
+  "            cid = base[:-3] if base.endswith('.db') else base",
+  "            if cid in wanted:",
+  "                tot = 0",
+  "                for r in (val.get('c') or []):",
+  "                    if len(r) >= 7:",
+  "                        tot += int(r[3] or 0) + int(r[4] or 0) + int(r[5] or 0) + int(r[6] or 0)",
+  "                if tot > 0:",
+  "                    tok_by_cid[cid] = tot",
+  "        for rp, cid in cid_by_dir.items():",
+  "            if cid in tok_by_cid:",
+  "                agy_usage[rp] = {'tokens': tok_by_cid[cid], 'cost': 0}",
   "except Exception:",
   "    pass",
   "try:",
@@ -88,18 +112,19 @@ const RESOLVE_TITLES_SCRIPT = [
   "        tbl = 'session_v2' if 'session_v2' in tables else ('session' if 'session' in tables else None)",
   "        if tbl:",
   "            try:",
-  "                rows = cur.execute('select directory, title from ' + tbl + ' where parent_id is null and title is not null and title != \"\" order by time_updated desc limit 200').fetchall()",
+  "                rows = cur.execute('select directory, title, coalesce(tokens_input,0)+coalesce(tokens_output,0)+coalesce(tokens_cache_read,0)+coalesce(tokens_cache_write,0), coalesce(cost,0) from ' + tbl + ' where parent_id is null and title is not null and title != \"\" order by time_updated desc limit 200').fetchall()",
   "            except sqlite3.OperationalError:",
-  "                rows = cur.execute('select directory, title from ' + tbl + ' where title is not null and title != \"\" order by time_updated desc limit 200').fetchall()",
-  "            for d, title in rows:",
+  "                rows = cur.execute('select directory, title, coalesce(tokens_input,0)+coalesce(tokens_output,0)+coalesce(tokens_cache_read,0)+coalesce(tokens_cache_write,0), coalesce(cost,0) from ' + tbl + ' where title is not null and title != \"\" order by time_updated desc limit 200').fetchall()",
+  "            for d, title, tok, cost in rows:",
   "                if d:",
   "                    rp = os.path.realpath(d)",
   "                    if rp not in opencode:",
   "                        opencode[rp] = str(title).strip()",
+  "                        opencode_usage[rp] = {'tokens': int(tok or 0), 'cost': float(cost or 0)}",
   "        con.close()",
   "except Exception:",
   "    pass",
-  "print(json.dumps({'agy': agy, 'opencode': opencode}))",
+  "print(json.dumps({'agy': agy, 'opencode': opencode, 'usage': {'agy': agy_usage, 'opencode': opencode_usage}}))",
 ].join("\n");
 
 function formatShortcut(keysList, mac) {
@@ -139,6 +164,24 @@ function formatShortcut(keysList, mac) {
 }
 
 const clean = (s) => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
+
+function fmtTok(n) {
+  n = Number(n) || 0;
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2).replace(/\.?0+$/, "")}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(2).replace(/\.?0+$/, "")}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1).replace(/\.0$/, "")}k`;
+  return String(Math.round(n));
+}
+
+function harnessUsage(lead, space, titles) {
+  if (!lead?.program?.agent || !titles?.usage || space?.machine) return null;
+  const cwd = lead.cwd || space?.folder;
+  if (!cwd) return null;
+  const key = lead.program.key;
+  if (key === "antigravity") return titles.usage.agy?.[cwd] ?? null;
+  if (key === "opencode") return titles.usage.opencode?.[cwd] ?? null;
+  return null;
+}
 
 function harnessTitle(lead, space, titles) {
   if (!lead?.program?.agent || !titles) return null;
@@ -264,7 +307,10 @@ function subAgentBadge(t, helpers) {
 }
 
 function threadCard(t, card) {
-  const { tab, space, lead, agent, status, helpers, dismissed, color } = card;
+  const { tab, space, lead, agent, status, helpers, dismissed, color, usage } = card;
+  const usageText = usage && (usage.tokens > 0 || usage.cost > 0)
+    ? `${fmtTok(usage.tokens)} tok${usage.cost > 0 ? ` · $${Number(usage.cost).toFixed(2)}` : ""}`
+    : null;
   const on = Boolean(space.active && tab.active);
   const pinned = Boolean(agent?.pinned);
   const timeAt = status === "working"
@@ -318,6 +364,7 @@ function threadCard(t, card) {
         .child(h_flex().gap(4.5).items_center().min_w(0).flex_1()
           .child(svg(space.machine ? "mods/workspace-chrome/server.svg" : "mods/workspace-chrome/monitor.svg").size(11).flex_none().text_color(t.dim))
           .child(div().min_w(0).truncate().text_size(11.2).text_color(t.dim).child(ws)))
+        .when(Boolean(usageText), (el) => el.child(div().flex_none().px(5).py(1).rounded(4).bg(t.surface).text_size(10).text_color(t.muted).child(usageText)))
         .when(Boolean(helperEl), (el) => el.child(helperEl))
         .when(status === "working", (el) => el.child(h_flex().gap(3).items_center().flex_none()
           .child(svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(t.working).spin(900))
@@ -459,6 +506,7 @@ export default class T3Side extends View {
         cards.push({
           tab, space, lead, agent, status, helpers, dismissed,
           title: conversationTitle(tab, lead, space, this.titles),
+          usage: harnessUsage(lead, space, this.titles),
           color: spaceColor(space, si, t),
           pinned: Boolean(agent?.pinned),
         });

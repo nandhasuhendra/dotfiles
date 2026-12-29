@@ -3,15 +3,15 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { spaces, panes, focused, agents, shared, setShared, run, layout, home, window, exec } from "herdr";
 
-export const PANEL_IDS = ["inbox", "pr", "issues", "usage", "changes", "docs", "files"];
+export const PANEL_IDS = ["inbox", "changes", "pr", "issues", "files", "docs", "usage"];
 export const PANEL_TABS = [
   { id: "inbox", label: "Inbox", icon: "mods/t3-tools/inbox.svg" },
-  { id: "pr", label: "PR", icon: "mods/t3-tools/pr.svg" },
-  { id: "issues", label: "Issues", icon: "mods/t3-tools/issue.svg" },
-  { id: "usage", label: "Usage", icon: "mods/t3-tools/usage.svg" },
   { id: "changes", label: "Changes", icon: "mods/changes/changes.svg" },
-  { id: "docs", label: "Docs", icon: "mods/markdown-reader/book.svg" },
+  { id: "pr", label: "Pull Request", icon: "mods/t3-tools/pr.svg" },
+  { id: "issues", label: "Issues", icon: "mods/t3-tools/issue.svg" },
   { id: "files", label: "Files", icon: "mods/files/file.svg" },
+  { id: "docs", label: "Docs", icon: "mods/markdown-reader/book.svg" },
+  { id: "usage", label: "Usage", icon: "mods/t3-tools/usage.svg" },
 ];
 
 const PALETTE = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];

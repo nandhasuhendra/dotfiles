@@ -23,63 +23,353 @@ const GH_FILTERS_ISSUES = [
   { id: "all", label: "All" },
 ];
 const USAGE_MODES = [
-  { id: "usage", label: "Usage" },
-  { id: "usages", label: "Find usages" },
+  { id: "cost", label: "Cost" },
+  { id: "tokens", label: "Tokens" },
+  { id: "limits", label: "Limits" },
 ];
 const USAGE_RANGES = [
   { id: "24h", label: "24h" },
   { id: "7d", label: "7d" },
   { id: "30d", label: "30d" },
-  { id: "all", label: "All" },
+  { id: "90d", label: "90d" },
 ];
-const RANGE_LABEL = { "24h": "Last 24 hours", "7d": "Last 7 days", "30d": "Last 30 days", "all": "All time" };
-const RANGE_MS = { "24h": 86400000, "7d": 7 * 86400000, "30d": 30 * 86400000, "all": 0 };
+const USAGE_BUDGETS = [
+  { id: "off", label: "Off", kind: null, limit: 0 },
+  { id: "c10", label: "$10/d", kind: "cost", limit: 10 },
+  { id: "c20", label: "$20/d", kind: "cost", limit: 20 },
+  { id: "c50", label: "$50/d", kind: "cost", limit: 50 },
+  { id: "t1m", label: "1M/d", kind: "tokens", limit: 1_000_000 },
+  { id: "t5m", label: "5M/d", kind: "tokens", limit: 5_000_000 },
+  { id: "t10m", label: "10M/d", kind: "tokens", limit: 10_000_000 },
+];
 
+const PROVIDER_META = {
+  antigravity: { name: "Antigravity", color: "#cba6f7" },
+  opencode: { name: "OpenCode", color: "#89dceb" },
+  "opencode-go": { name: "OpenCode Go", color: "#74c7ec" },
+  "opencode-zen": { name: "OpenCode Zen", color: "#94e2d5" },
+  zai: { name: "Z.AI", color: "#f9e2af" },
+  codex: { name: "Codex", color: "#a6e3a1" },
+  claude: { name: "Claude", color: "#fab387" },
+  openrouter: { name: "OpenRouter", color: "#b4befe" },
+  "aria-router": { name: "Aria Router", color: "#f5c2e7" },
+  google: { name: "Google", color: "#89b4fa" },
+  openai: { name: "OpenAI", color: "#a6e3a1" },
+  cursor: { name: "Cursor", color: "#89b4fa" },
+};
+const providerName = (id) => PROVIDER_META[id]?.name ?? (id ? id[0].toUpperCase() + id.slice(1) : "Unknown");
+const providerColor = (id, t) => PROVIDER_META[id]?.color ?? t.accent;
+
+const DISCOVER_REPOS_SCRIPT = [
+  "import os, sys, json",
+  "start = os.path.realpath(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1] else os.getcwd()",
+  "skip = {'.git', 'node_modules', 'dist', 'build', '.output', '.tanstack', '.next', '.nuxt', '.turbo', '.cache', 'target', 'vendor', '.venv', 'venv', '__pycache__', 'coverage', 'e2e-results', '.gradle', '.idea', '.vscode', 'out', 'tmp'}",
+  "seen = set()",
+  "repos = []",
+  "max_depth = 3",
+  "def add_repo(p):",
+  "    rp = os.path.realpath(p)",
+  "    if rp in seen: return",
+  "    seen.add(rp)",
+  "    rel = os.path.relpath(rp, start)",
+  "    repos.append({'path': rp, 'rel': '.' if rel == '.' else rel.replace(os.sep, '/')})",
+  "if os.path.exists(os.path.join(start, '.git')):",
+  "    add_repo(start)",
+  "for root, dirs, _files in os.walk(start):",
+  "    rel = os.path.relpath(root, start)",
+  "    depth = 0 if rel == '.' else rel.count(os.sep) + 1",
+  "    if depth > 0 and ('.git' in dirs or '.git' in _files):",
+  "        add_repo(root)",
+  "    if depth >= max_depth:",
+  "        dirs[:] = []",
+  "        continue",
+  "    dirs[:] = sorted([d for d in dirs if d not in skip and not d.startswith('.git')])",
+  "    if len(repos) >= 40: break",
+  "repos.sort(key=lambda r: (0 if r['rel'] == '.' else 1, r['rel']))",
+  "print(json.dumps({'scanRoot': start, 'repos': repos}))",
+].join("\n");
+
+const RANGE_LABEL = { "24h": "Past 24h", "7d": "7 days", "30d": "30 days", "90d": "90 days" };
+const RANGE_MS = { "24h": 86400000, "7d": 7 * 86400000, "30d": 30 * 86400000, "90d": 90 * 86400000 };
+
+// Multi-provider usage summary: reads T3's usage-summary-cache-v1.json when
+// available (Antigravity + OpenCode + any scanned provider), and falls back to
+// OpenCode's local SQLite database on machines without T3 cache.
 const USAGE_SCRIPT = [
   "import sqlite3, os, sys, json, time",
+  "from datetime import datetime, timedelta",
   "from pathlib import Path",
-  "base = os.environ.get('XDG_DATA_HOME') or os.path.join(os.path.expanduser('~'), '.local', 'share')",
-  "p = os.path.join(base, 'opencode', 'opencode.db')",
-  "if not os.path.exists(p):",
-  "    print(json.dumps({'ok': False, 'error': 'missing'}))",
-  "    sys.exit(0)",
-  "try:",
+  "home = os.path.expanduser('~')",
+  "sp = os.path.join(home, '.t3', 'userdata', 'usage-summary-cache-v1.json')",
+  "def build_from_summary(path):",
+  "    d = json.load(open(path))",
+  "    entries = d.get('entries') or []",
+  "    if not entries:",
+  "        return None",
+  "    entry = max(entries, key=lambda e: (len((e.get('summary') or {}).get('buckets') or []), (e.get('summary') or {}).get('untilDay') or ''))",
+  "    s = entry.get('summary') or {}",
+  "    buckets = s.get('buckets') or []",
+  "    if not buckets:",
+  "        return None",
+  "    until = s.get('untilDay') or datetime.now().strftime('%Y-%m-%d')",
+  "    until_dt = datetime.strptime(until, '%Y-%m-%d')",
+  "    distinct = {}",
+  "    for src in (s.get('sources') or []):",
+  "        prov = ((src.get('fingerprint') or {}).get('provider') or '').strip()",
+  "        if prov:",
+  "            distinct[prov] = distinct.get(prov, 0) + int(src.get('distinctSessions') or 0)",
+  "    ranges = {}",
+  "    for rname, days_back in [('24h', 1), ('7d', 7), ('30d', 30), ('90d', 90)]:",
+  "        cut = (until_dt - timedelta(days=days_back - 1)).strftime('%Y-%m-%d')",
+  "        fb = [b for b in buckets if (b.get('day') or '') >= cut]",
+  "        tot_u = tot_c = tot_cc = tot_o = tot_r = 0",
+  "        tot_cost = tot_cs = 0.0",
+  "        by_prov = {}",
+  "        by_model = {}",
+  "        by_day = {}",
+  "        for b in fb:",
+  "            t = b.get('totals') or {}",
+  "            p = b.get('provider') or 'unknown'",
+  "            m = b.get('model') or 'unknown'",
+  "            day = b.get('day') or ''",
+  "            u = int(t.get('uncachedInputTokens') or 0)",
+  "            c = int(t.get('cachedInputTokens') or 0)",
+  "            cc = int(t.get('cacheCreationTokens') or 0)",
+  "            o = int(t.get('outputTokens') or 0)",
+  "            r = int(t.get('reasoningTokens') or 0)",
+  "            tok = u + c + cc + o",
+  "            cost = float(b.get('costUsd') or 0.0)",
+  "            cs = float(b.get('cacheSavingsUsd') or 0.0)",
+  "            sess = int(b.get('sessions') or 0)",
+  "            priced = (b.get('costSource') or 'unpriced') != 'unpriced'",
+  "            tot_u += u; tot_c += c; tot_cc += cc; tot_o += o; tot_r += r",
+  "            tot_cost += cost; tot_cs += cs",
+  "            bp = by_prov.setdefault(p, {'id': p, 'sessions': 0, 'tokens': 0, 'cost': 0.0})",
+  "            bp['sessions'] += sess; bp['tokens'] += tok; bp['cost'] += cost",
+  "            bm = by_model.setdefault((p, m), {'provider': p, 'model': m, 'tokens': 0, 'cost': 0.0, 'priced': False})",
+  "            bm['tokens'] += tok; bm['cost'] += cost; bm['priced'] = bm['priced'] or priced",
+  "            if day:",
+  "                bd = by_day.setdefault(day, {'day': day, 'cost': 0.0, 'tokens': 0, 'providers': {}})",
+  "                bd['cost'] += cost; bd['tokens'] += tok",
+  "                dp = bd['providers'].setdefault(p, {'cost': 0.0, 'tokens': 0})",
+  "                dp['cost'] += cost; dp['tokens'] += tok",
+  "        if rname in ('30d', '90d'):",
+  "            for pid, bp in by_prov.items():",
+  "                if distinct.get(pid):",
+  "                    bp['sessions'] = distinct[pid]",
+  "        provs = sorted(by_prov.values(), key=lambda x: (-x['cost'], -x['tokens']))",
+  "        models = sorted(by_model.values(), key=lambda x: (-x['cost'], -x['tokens']))",
+  "        days = [by_day[k] for k in sorted(by_day.keys())]",
+  "        ranges[rname] = {",
+  "            'cost': tot_cost,",
+  "            'cacheSavings': tot_cs,",
+  "            'sessions': sum(x['sessions'] for x in provs),",
+  "            'tokens': {'processed': tot_u + tot_c + tot_cc + tot_o, 'cached': tot_c, 'uncached': tot_u, 'cacheCreate': tot_cc, 'output': tot_o, 'reasoning': tot_r},",
+  "            'providers': provs,",
+  "            'models': models[:30],",
+  "            'days': days,",
+  "        }",
+  "    return {'ok': True, 'source': 't3-summary', 'readAt': s.get('readAt'), 'sinceDay': s.get('sinceDay'), 'untilDay': until, 'ranges': ranges}",
+  "def build_from_opencode():",
+  "    base = os.environ.get('XDG_DATA_HOME') or os.path.join(home, '.local', 'share')",
+  "    p = os.path.join(base, 'opencode', 'opencode.db')",
+  "    if not os.path.exists(p):",
+  "        return None",
   "    con = sqlite3.connect(Path(p).as_uri() + '?mode=ro', uri=True, timeout=2)",
   "    cur = con.cursor()",
   "    tables = set(r[0] for r in cur.execute(\"select name from sqlite_master where type='table'\"))",
   "    table = 'session_v2' if 'session_v2' in tables else ('session' if 'session' in tables else None)",
   "    if not table:",
-  "        print(json.dumps({'ok': False, 'error': 'schema'}))",
-  "        sys.exit(0)",
+  "        con.close()",
+  "        return None",
   "    now = int(time.time() * 1000)",
-  "    cuts = [('24h', now - 86400000), ('7d', now - 7 * 86400000), ('30d', now - 30 * 86400000), ('all', 0)]",
-  "    totals = {}",
-  "    projects = {}",
-  "    for name, cut in cuts:",
+  "    ranges = {}",
+  "    for rname, days_back in [('24h', 1), ('7d', 7), ('30d', 30), ('90d', 90)]:",
+  "        cut = now - days_back * 86400000",
   "        row = cur.execute('select count(*), coalesce(sum(tokens_input),0), coalesce(sum(tokens_output),0), coalesce(sum(tokens_cache_read),0), coalesce(sum(tokens_cache_write),0), coalesce(sum(tokens_reasoning),0), coalesce(sum(cost),0) from ' + table + ' where time_updated >= ?', (cut,)).fetchone()",
-  "        totals[name] = {'sessions': row[0], 'input': row[1], 'output': row[2], 'cacheRead': row[3], 'cacheWrite': row[4], 'reasoning': row[5], 'cost': row[6]}",
-  "        rows = cur.execute('select directory, count(*), coalesce(sum(tokens_input + tokens_output + tokens_cache_read + tokens_cache_write),0) as tok from ' + table + ' where time_updated >= ? group by directory order by tok desc limit 6', (cut,)).fetchall()",
-  "        projects[name] = [{'directory': r[0] or '', 'sessions': r[1], 'tokens': r[2]} for r in rows]",
-  "    recent = []",
-  "    query = 'select title, directory, model, tokens_input, tokens_output, tokens_cache_read, tokens_cache_write, cost, time_updated from ' + table",
-  "    try:",
-  "        rows = cur.execute(query + ' where parent_id is null order by time_updated desc limit 30').fetchall()",
-  "    except sqlite3.OperationalError:",
-  "        rows = cur.execute(query + ' order by time_updated desc limit 30').fetchall()",
-  "    for r in rows:",
-  "        model = r[2] or ''",
-  "        mid = model",
-  "        try:",
-  "            m = json.loads(model)",
-  "            if isinstance(m, dict):",
-  "                mid = m.get('id') or m.get('modelID') or model",
-  "        except Exception:",
-  "            pass",
-  "        recent.append({'title': r[0] or 'Untitled session', 'directory': r[1] or '', 'model': mid, 'input': r[3], 'output': r[4], 'cacheRead': r[5], 'cacheWrite': r[6], 'cost': r[7] or 0, 'updated': r[8]})",
+  "        u, o, c, cc, r, cost = int(row[1]), int(row[2]), int(row[3]), int(row[4]), int(row[5]), float(row[6])",
+  "        tok = u + o + c + cc",
+  "        provs = [{'id': 'opencode', 'sessions': int(row[0]), 'tokens': tok, 'cost': cost}] if row[0] else []",
+  "        mrows = cur.execute('select model, coalesce(sum(tokens_input+tokens_output+tokens_cache_read+tokens_cache_write),0) as tok, coalesce(sum(cost),0) as cost from ' + table + ' where time_updated >= ? group by model order by cost desc, tok desc limit 20', (cut,)).fetchall()",
+  "        models = []",
+  "        for mr in mrows:",
+  "            mid = mr[0] or 'unknown'",
+  "            try:",
+  "                mj = json.loads(mid)",
+  "                if isinstance(mj, dict): mid = mj.get('id') or mj.get('modelID') or mid",
+  "            except Exception: pass",
+  "            models.append({'provider': 'opencode', 'model': mid, 'tokens': int(mr[1]), 'cost': float(mr[2]), 'priced': float(mr[2]) > 0})",
+  "        ranges[rname] = {'cost': cost, 'cacheSavings': 0.0, 'sessions': int(row[0]), 'tokens': {'processed': tok, 'cached': c, 'uncached': u, 'cacheCreate': cc, 'output': o, 'reasoning': r}, 'providers': provs, 'models': models, 'days': []}",
   "    con.close()",
-  "    print(json.dumps({'ok': True, 'now': now, 'totals': totals, 'projects': projects, 'recent': recent}))",
+  "    return {'ok': True, 'source': 'opencode-db', 'readAt': None, 'sinceDay': None, 'untilDay': datetime.now().strftime('%Y-%m-%d'), 'ranges': ranges}",
+  "try:",
+  "    res = build_from_summary(sp) if os.path.exists(sp) else None",
+  "    if not res:",
+  "        res = build_from_opencode()",
+  "    if not res:",
+  "        print(json.dumps({'ok': False, 'error': 'missing'}))",
+  "    else:",
+  "        print(json.dumps(res))",
   "except Exception as e:",
   "    print(json.dumps({'ok': False, 'error': str(e)}))",
+].join("\n");
+
+// Fetch per-provider live limits and local subprovider stats:
+// - Antigravity: `agy usage --json` (command.data.groups)
+// - Codex: latest `payload.rate_limits` in ~/.codex/sessions/**/*.jsonl
+// - Claude: checks if `claude` CLI is installed (no fake data)
+// - OpenCode subproviders (opencode-go, zai, etc.): 24h/7d/all usage from opencode.db
+const LIMITS_SCRIPT = [
+  "import subprocess, shutil, json, os, glob, sqlite3, time",
+  "from pathlib import Path",
+  "from datetime import datetime, timezone",
+  "home = os.path.expanduser('~')",
+  "providers = []",
+  "subproviders = []",
+  "errors = []",
+  "notes = []",
+  "LABELS = {",
+  "    'gemini-5h': ('Session', 0),",
+  "    'gemini-weekly': ('Weekly', 1),",
+  "    '3p-5h': ('Claude and GPT session', 2),",
+  "    '3p-weekly': ('Claude and GPT weekly', 3),",
+  "}",
+  "def fmt_reset(val):",
+  "    if val is None or val == '': return None",
+  "    if isinstance(val, (int, float)):",
+  "        secs = int(val)",
+  "        if secs > 1000000000:",
+  "            secs = int(secs - time.time())",
+  "        if secs <= 0: return None",
+  "        d, rem = divmod(secs, 86400)",
+  "        h, rem = divmod(rem, 3600)",
+  "        m = rem // 60",
+  "        if d > 0: return f'{d}d {h}h'",
+  "        if h > 0: return f'{h}h {m}m'",
+  "        return f'{m}m'",
+  "    s = str(val).strip()",
+  "    if 'T' in s and (s.endswith('Z') or '+' in s[10:] or '-' in s[10:]):",
+  "        try:",
+  "            dt = datetime.fromisoformat(s.replace('Z', '+00:00'))",
+  "            secs = int((dt - datetime.now(timezone.utc)).total_seconds())",
+  "            return fmt_reset(secs) if secs > 0 else None",
+  "        except Exception:",
+  "            pass",
+  "    return s",
+  "def win_label(mins, fallback):",
+  "    if not mins: return fallback",
+  "    mins = int(mins)",
+  "    if mins <= 360: return '5h Session'",
+  "    if mins <= 1500: return 'Daily'",
+  "    if mins <= 10500: return 'Weekly'",
+  "    if mins >= 40000: return 'Monthly'",
+  "    return f'{round(mins/60)}h'",
+  "# 1. Antigravity",
+  "agy = shutil.which('agy')",
+  "if agy:",
+  "    try:",
+  "        env = dict(os.environ)",
+  "        for k in ('GEMINI_HOME', 'ANTIGRAVITY_APP_DATA_DIR', 'ANTIGRAVITY_LS_ADDRESS', 'ANTIGRAVITY_CSRF_TOKEN'):",
+  "            env.pop(k, None)",
+  "        r = subprocess.run([agy, 'usage', '--json'], capture_output=True, text=True, timeout=30, env=env)",
+  "        out = (r.stdout or '').strip()",
+  "        if r.returncode == 0 and out:",
+  "            raw = json.loads(out)",
+  "            limits = []",
+  "            data = (raw.get('command') or {}).get('data') if isinstance(raw, dict) else None",
+  "            groups = (data or raw).get('groups') if isinstance(data or raw, dict) else None",
+  "            if isinstance(groups, list):",
+  "                for g in groups:",
+  "                    if not isinstance(g, dict): continue",
+  "                    gname = g.get('name') or 'Quota'",
+  "                    for it in (g.get('buckets') or g.get('limits') or []):",
+  "                        if not isinstance(it, dict): continue",
+  "                        bid = str(it.get('id') or '')",
+  "                        win = str(it.get('window') or '')",
+  "                        default_lbl = f'{gname} ({win})' if win else (it.get('name') or gname)",
+  "                        lbl, order = LABELS.get(bid, (default_lbl, 99))",
+  "                        disabled = bool(it.get('disabled'))",
+  "                        rf = it.get('remaining_fraction')",
+  "                        if rf is not None:",
+  "                            pct = max(0.0, min(100.0, (1.0 - float(rf)) * 100.0))",
+  "                        else:",
+  "                            pct_raw = it.get('percent_used') if 'percent_used' in it else it.get('used_percent')",
+  "                            pct = float(pct_raw) if pct_raw is not None else 0.0",
+  "                        reset = fmt_reset(it.get('reset_time') or it.get('resets_at') or it.get('reset_at') or it.get('resets_in'))",
+  "                        limits.append({'id': bid, 'label': lbl, 'order': order, 'pct': round(pct, 1), 'disabled': disabled, 'reset': reset})",
+  "            limits.sort(key=lambda x: (x.get('order', 99), x.get('label', '')))",
+  "            if limits:",
+  "                providers.append({'id': 'antigravity', 'name': 'Antigravity', 'limits': limits})",
+  "            else:",
+  "                errors.append({'provider': 'Antigravity', 'message': 'No quota windows returned by agy usage --json'})",
+  "        else:",
+  "            lines = [ln.strip() for ln in (r.stderr or r.stdout or '').splitlines() if ln.strip()]",
+  "            errors.append({'provider': 'Antigravity', 'message': lines[0] if lines else 'Please sign in with agy login'})",
+  "    except subprocess.TimeoutExpired:",
+  "        errors.append({'provider': 'Antigravity', 'message': 'Timed out fetching Antigravity quota (30s). Click Retry.'})",
+  "    except Exception as e:",
+  "        errors.append({'provider': 'Antigravity', 'message': str(e)})",
+  "# 2. Codex (only if installed; reads latest payload.rate_limits from session logs)",
+  "if shutil.which('codex'):",
+  "    try:",
+  "        cfiles = sorted(glob.glob(os.path.join(home, '.codex', 'sessions', '**', '*.jsonl'), recursive=True), key=lambda p: os.path.getmtime(p), reverse=True)",
+  "        codex_rl = None",
+  "        for fp in cfiles[:20]:",
+  "            with open(fp, 'r', errors='ignore') as f:",
+  "                for line in f:",
+  "                    if 'rate_limits' in line:",
+  "                        try:",
+  "                            pl = (json.loads(line).get('payload') or {})",
+  "                            if pl.get('rate_limits'):",
+  "                                codex_rl = pl['rate_limits']",
+  "                        except Exception:",
+  "                            pass",
+  "            if codex_rl: break",
+  "        if isinstance(codex_rl, dict):",
+  "            climits = []",
+  "            plan = codex_rl.get('plan_type')",
+  "            for idx, key in enumerate(('primary', 'secondary')):",
+  "                w = codex_rl.get(key)",
+  "                if isinstance(w, dict) and w.get('used_percent') is not None:",
+  "                    climits.append({'id': f'codex-{key}', 'label': win_label(w.get('window_minutes'), key.title()), 'order': idx, 'pct': round(float(w.get('used_percent') or 0), 1), 'disabled': False, 'reset': fmt_reset(w.get('resets_at'))})",
+  "            if climits:",
+  "                providers.append({'id': 'codex', 'name': f'Codex ({plan})' if plan else 'Codex', 'limits': climits})",
+  "    except Exception as e:",
+  "        errors.append({'provider': 'Codex', 'message': str(e)})",
+  "# 3. OpenCode subproviders (opencode-go, zai, openrouter, aria-router, etc.)",
+  "try:",
+  "    base = os.environ.get('XDG_DATA_HOME') or os.path.join(home, '.local', 'share')",
+  "    op_db = os.path.join(base, 'opencode', 'opencode.db')",
+  "    if os.path.exists(op_db):",
+  "        con = sqlite3.connect(Path(op_db).as_uri() + '?mode=ro', uri=True, timeout=2)",
+  "        now_ms = int(time.time() * 1000)",
+  "        cut24 = now_ms - 86400000",
+  "        cut7d = now_ms - 7 * 86400000",
+  "        stats = {}",
+  "        cur = con.cursor()",
+  "        tables = set(r[0] for r in cur.execute(\"select name from sqlite_master where type='table'\"))",
+  "        tbl = 'session_v2' if 'session_v2' in tables else ('session' if 'session' in tables else None)",
+  "        if tbl:",
+  "            for model, tok, cost, upd in cur.execute('select model, coalesce(tokens_input,0)+coalesce(tokens_output,0)+coalesce(tokens_cache_read,0)+coalesce(tokens_cache_write,0), coalesce(cost,0), time_updated from ' + tbl + ' where model is not null'):",
+  "                pid = 'opencode'",
+  "                try:",
+  "                    mj = json.loads(model)",
+  "                    if isinstance(mj, dict):",
+  "                        pid = str(mj.get('providerID') or mj.get('provider') or 'opencode')",
+  "                except Exception:",
+  "                    pass",
+  "                st = stats.setdefault(pid, {'id': pid, 'tok24': 0, 'cost24': 0.0, 'tok7d': 0, 'cost7d': 0.0, 'tokAll': 0, 'costAll': 0.0, 'sessions': 0})",
+  "                st['sessions'] += 1",
+  "                st['tokAll'] += int(tok or 0); st['costAll'] += float(cost or 0)",
+  "                if (upd or 0) >= cut7d:",
+  "                    st['tok7d'] += int(tok or 0); st['cost7d'] += float(cost or 0)",
+  "                if (upd or 0) >= cut24:",
+  "                    st['tok24'] += int(tok or 0); st['cost24'] += float(cost or 0)",
+  "        con.close()",
+  "        subproviders = sorted([v for v in stats.values() if v['tokAll'] > 0 or v['costAll'] > 0], key=lambda x: (-x['tok24'], -x['tok7d'], -x['tokAll'], -x['sessions']))",
+  "except Exception:",
+  "    pass",
+  "print(json.dumps({'ok': True, 'providers': providers, 'subproviders': subproviders, 'errors': errors, 'notes': notes}))",
 ].join("\n");
 
 function sectionHeading(t, text, count, opts = {}) {
@@ -103,6 +393,9 @@ export default class T3Tools extends View {
     this.filter = "open";
     this.items = [];
     this.repo = null;
+    this.repos = [];
+    this.scanRoot = null;
+    this.selectedRepoPath = null;
     this.req = 0;
     this.contextKey = null;
     // Shared load state (GitHub lists and usage)
@@ -111,9 +404,12 @@ export default class T3Tools extends View {
     this.loadedAt = 0;
     this.error = null;
     // Usage
-    this.mode = "usage";
-    this.range = "7d";
+    this.mode = "cost";
+    this.range = "30d";
+    this.breakdown = "model";
     this.usage = null;
+    this.limits = null;
+    this.limitsLoading = false;
     this.searchInput = null;
     this.searchState = "idle";
     this.searchQuery = "";
@@ -132,6 +428,7 @@ export default class T3Tools extends View {
       this.seedActivity();
       cx.timer.every(1000, (cx) => this.tickActivity(cx));
     } else if (this.part === "pr" || this.part === "issues" || this.part === "usage") {
+      if (this.part === "usage") this.refreshUsage(cx);
       cx.timer.every(60000, (cx) => this.tick(cx));
     }
   }
@@ -183,10 +480,37 @@ export default class T3Tools extends View {
     this.req++;
     this.items = [];
     this.repo = null;
+    this.repos = [];
+    this.scanRoot = null;
+    this.selectedRepoPath = null;
     this.loading = false;
     this.loaded = false;
     this.loadedAt = 0;
     this.error = null;
+  }
+
+  activeRepoLabel(r) {
+    if (!r) return "";
+    return r.rel === "." ? baseName(r.path) || "root" : r.rel;
+  }
+
+  selectGhRepo(repoPath, cx) {
+    if (this.selectedRepoPath === repoPath) return;
+    this.selectedRepoPath = repoPath;
+    if (this.scanRoot) {
+      const prev = shared("t3.selectedRepo");
+      const next = (prev && typeof prev === "object" && !Array.isArray(prev)) ? { ...prev } : {};
+      next[this.scanRoot] = repoPath;
+      setShared("t3.selectedRepo", next);
+    }
+    this.req++;
+    this.items = [];
+    this.repo = null;
+    this.loaded = false;
+    this.loadedAt = 0;
+    this.error = null;
+    this.refreshGh(cx);
+    cx.notify();
   }
 
   setFilter(id, cx) {
@@ -212,11 +536,37 @@ export default class T3Tools extends View {
     this.error = null;
     cx.spawn(async (cx) => {
       try {
+        // Discover root + child repos in monorepos (e.g., eva -> eva, eva-backend, eva-frontend).
+        let targetCwd = loc.cwd;
+        if (loc.cwd) {
+          let scanRoot = loc.cwd;
+          const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: loc.cwd, on: loc.on, timeout: 10000 }).catch(() => null);
+          if (req !== this.req) return;
+          if (top?.code === 0 && top.stdout.trim()) scanRoot = top.stdout.trim();
+          const disc = await exec("python3", ["-c", DISCOVER_REPOS_SCRIPT, scanRoot], { cwd: scanRoot, on: loc.on, timeout: 15000 }).catch(() => null);
+          if (req !== this.req) return;
+          if (disc?.code === 0) {
+            try {
+              const parsed = JSON.parse(disc.stdout.trim() || "{}");
+              if (Array.isArray(parsed.repos) && parsed.repos.length) {
+                this.repos = parsed.repos;
+                this.scanRoot = parsed.scanRoot || scanRoot;
+                const savedMap = shared("t3.selectedRepo");
+                const savedPath = savedMap && typeof savedMap === "object" ? savedMap[this.scanRoot] : null;
+                const pick = this.selectedRepoPath || savedPath;
+                const valid = pick && this.repos.find((r) => r.path === pick);
+                this.selectedRepoPath = valid ? valid.path : this.repos[0].path;
+                targetCwd = this.selectedRepoPath;
+              }
+            } catch { /* fall back to loc.cwd */ }
+          }
+        }
+        const ghLoc = { ...loc, cwd: targetCwd };
         const fields = part === "pr"
           ? "number,title,state,isDraft,headRefName,author,updatedAt,url,reviewDecision,additions,deletions,labels"
           : "number,title,state,labels,author,updatedAt,url,comments";
-        const repoCall = this.gh(loc, ["repo", "view", "--json", "nameWithOwner,url,defaultBranchRef"]);
-        const listCall = this.gh(loc, [part === "pr" ? "pr" : "issue", "list", "--state", filter, "--limit", "40", "--json", fields]);
+        const repoCall = this.gh(ghLoc, ["repo", "view", "--json", "nameWithOwner,url,defaultBranchRef"]);
+        const listCall = this.gh(ghLoc, [part === "pr" ? "pr" : "issue", "list", "--state", filter, "--limit", "40", "--json", fields]);
         const texts = await Promise.all([repoCall, listCall]);
         if (req !== this.req) return;
         let repo = null, items = [];
@@ -328,6 +678,15 @@ export default class T3Tools extends View {
           .when(Boolean(this.repo?.url), (el) => el.tooltip(this.repo.url)).child(repoName))
         .when(this.loading && this.loaded, (el) => el.child(spinner(t, 12)))
         .child(iconButton(t, `t3-${part}-refresh`, "mods/t3-tools/refresh.svg", "Refresh", (_e, cx) => this.refreshGh(cx), { spin: this.loading && !this.loaded })))
+      .when(this.repos.length > 1, (el) => el.child(h_flex().id(`t3-${part}-repo-bar`).flex_none().w_full().px(12).pb(8).gap(4).items_center().flex_wrap()
+        .children(this.repos.map((r) => {
+          const on = this.selectedRepoPath === r.path;
+          return h_flex().id(`t3-${part}-repo-${r.path}`).h(22).px(7).flex_none().items_center().rounded(5).cursor_pointer().text_size(11)
+            .when(on, (x) => x.bg(t.selected).text_color(t.foreground).font_medium())
+            .when(!on, (x) => x.bg(t.raised).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
+            .on_click((_e, cx) => this.selectGhRepo(r.path, cx))
+            .child(this.activeRepoLabel(r));
+        }))))
       .child(h_flex().px(12).pb(8).gap(8).items_center()
         .child(segmented(t, `t3-${part}-filter`, filters, this.filter, (id, cx) => this.setFilter(id, cx)))
         .child(div().flex_1())
@@ -372,28 +731,32 @@ export default class T3Tools extends View {
     const req = ++this.req;
     cx.spawn(async (cx) => {
       try {
-        let r;
-        try {
-          r = await exec("python3", ["-c", USAGE_SCRIPT], { timeout: 15000 });
-        } catch (e) {
-          throw new Error("Python 3 is required to read OpenCode usage. (" + String(e?.message ?? e) + ")");
-        }
+        const [uRes, lRes] = await Promise.all([
+          exec("python3", ["-c", USAGE_SCRIPT], { timeout: 15000 }).catch((e) => ({ code: -1, stderr: String(e?.message ?? e) })),
+          exec("python3", ["-c", LIMITS_SCRIPT], { timeout: 35000 }).catch(() => ({ code: -1, stdout: "" })),
+        ]);
         if (req !== this.req) return;
-        if (r.code !== 0) {
-          const msg = (r.stderr || r.stdout || "").trim().split("\n").pop() || `python3 exited with code ${r.code}`;
+        if (uRes.code !== 0) {
+          const msg = (uRes.stderr || uRes.stdout || "").trim().split("\n").pop() || `python3 exited with code ${uRes.code}`;
           throw new Error(msg);
         }
         let parsed;
-        try { parsed = JSON.parse(r.stdout.trim() || "{}"); }
-        catch { throw new Error("Could not read the OpenCode usage database."); }
+        try { parsed = JSON.parse(uRes.stdout.trim() || "{}"); }
+        catch { throw new Error("Could not read usage data."); }
         if (!parsed || !parsed.ok) {
-          if (parsed?.error === "missing") throw new Error("No OpenCode database found at ~/.local/share/opencode/opencode.db. Start an OpenCode session first, then refresh.");
-          if (parsed?.error === "schema") throw new Error("The OpenCode database has an unexpected schema.");
-          throw new Error(String(parsed?.error ?? "Unknown error while reading OpenCode usage."));
+          if (parsed?.error === "missing") throw new Error("No usage data found (~/.t3/userdata/usage-summary-cache-v1.json or ~/.local/share/opencode/opencode.db).");
+          throw new Error(String(parsed?.error ?? "Unknown error while reading usage."));
         }
         this.usage = parsed;
+        if (lRes.code === 0 && lRes.stdout?.trim()) {
+          try {
+            const lp = JSON.parse(lRes.stdout.trim());
+            if (lp && lp.ok) this.limits = lp;
+          } catch { /* ignore limits parse error */ }
+        }
         this.loaded = true;
         this.error = null;
+        this.evaluateUsageAlert(parsed, this.limits);
       } catch (e) {
         if (req !== this.req) return;
         this.error = String(e?.message ?? e);
@@ -452,83 +815,435 @@ export default class T3Tools extends View {
     });
   }
 
-  usageContent(t) {
-    const out = [];
-    const data = this.usage ?? {};
-    const range = this.range;
-    const totals = data.totals?.[range] ?? { sessions: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, cost: 0 };
-    if (this.error) out.push(banner(t, this.error));
-    const num = (v) => Number(v) || 0;
-    const totalTokens = num(totals.input) + num(totals.output) + num(totals.cacheRead) + num(totals.cacheWrite);
-    const cost = num(totals.cost);
-    const card = (label, value, color, tip) => v_flex().flex_1().min_w(0).gap(2).px(10).py(8).rounded(8).bg(t.raised).border_1().border_color(t.border)
-      .when(Boolean(tip), (el) => el.tooltip(tip))
-      .child(div().flex_none().text_size(10.2).text_color(t.dim).truncate().child(label))
-      .child(div().flex_none().text_size(15).font_semibold().text_color(color ?? t.foreground).truncate().child(value));
-    const rangeLabel = RANGE_LABEL[range] ?? range;
-    out.push(v_flex().flex_none().px(12).pt(12).gap(8)
-      .child(h_flex().gap(8).items_center()
-        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted)
-          .child(`${rangeLabel} · ${num(totals.sessions)} session${num(totals.sessions) === 1 ? "" : "s"}`))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(`updated ${relTime(this.loadedAt)}`)))
-      .child(h_flex().gap(8).items_stretch()
-        .child(card("Total tokens", fmtCompact(totalTokens), t.foreground, fmtFull(totalTokens) + " tokens"))
-        .child(card("Input", fmtCompact(totals.input), t.ansi4, fmtFull(totals.input) + " input tokens"))
-        .child(card("Output", fmtCompact(totals.output), t.done, fmtFull(totals.output) + " output tokens")))
-      .child(h_flex().gap(8).items_stretch()
-        .child(card("Cache read", fmtCompact(totals.cacheRead), t.ansi6, fmtFull(totals.cacheRead) + " cached tokens"))
-        .child(card("Sessions", fmtFull(totals.sessions), t.foreground))
-        .child(card("Cost", cost > 0 ? `$${cost.toFixed(2)}` : "$0.00", t.foreground))));
+  evaluateUsageAlert(data, limitsData = this.limits) {
+    const budgetId = shared("t3.usageBudget") || "off";
+    const budget = USAGE_BUDGETS.find((b) => b.id === budgetId) ?? USAGE_BUDGETS[0];
+    const alerts = [];
+    // 1. Live per-provider limit windows >= 90%
+    for (const p of (limitsData?.providers ?? [])) {
+      let worst = null;
+      for (const l of (p.limits ?? [])) {
+        if (l.disabled) continue;
+        const pct = Math.round(Number(l.pct) || 0);
+        if (pct >= 90 && (!worst || pct > worst.pct)) {
+          worst = { provider: p.name || providerName(p.id), id: p.id, pct, label: `${l.label} (${pct}%)`, kind: "quota", at: Date.now() };
+        }
+      }
+      if (worst) alerts.push(worst);
+    }
+    // 2. External override (if set)
+    const extPct = Number(shared("t3.usagePct"));
+    if (Number.isFinite(extPct) && extPct >= 90 && !alerts.length) {
+      alerts.push({ provider: "Quota", id: "quota", pct: Math.round(extPct), label: `${Math.round(extPct)}% quota`, kind: "quota", at: Date.now() });
+    }
+    // 3. Optional daily budget per provider (from 24h range + OpenCode subproviders)
+    const r24 = data?.ranges?.["24h"];
+    const seenIds = new Set(alerts.map((a) => a.id));
+    if (budget.kind && r24) {
+      for (const prov of (r24.providers ?? [])) {
+        const used = budget.kind === "cost" ? (Number(prov.cost) || 0) : (Number(prov.tokens) || 0);
+        const pct = Math.round((used / budget.limit) * 100);
+        if (pct >= 90 && !seenIds.has(prov.id)) {
+          const usedText = budget.kind === "cost" ? `$${used.toFixed(2)}` : fmtCompact(used);
+          alerts.push({ provider: providerName(prov.id), id: prov.id, pct, used, limit: budget.limit, label: `${usedText} / ${budget.label}`, kind: budget.kind, at: Date.now() });
+          seenIds.add(prov.id);
+        }
+      }
+      for (const sp of (limitsData?.subproviders ?? [])) {
+        const used = budget.kind === "cost" ? (Number(sp.cost24) || 0) : (Number(sp.tok24) || 0);
+        const pct = Math.round((used / budget.limit) * 100);
+        if (pct >= 90 && !seenIds.has(sp.id)) {
+          const usedText = budget.kind === "cost" ? `$${used.toFixed(2)}` : fmtCompact(used);
+          alerts.push({ provider: providerName(sp.id), id: sp.id, pct, used, limit: budget.limit, label: `${usedText} / ${budget.label}`, kind: budget.kind, at: Date.now() });
+          seenIds.add(sp.id);
+        }
+      }
+    }
+    const prevAlerts = Array.isArray(shared("t3.usageAlerts")) ? shared("t3.usageAlerts") : [];
+    const prevKey = prevAlerts.map((a) => `${a.id}:${a.pct}`).join("|");
+    const nextKey = alerts.map((a) => `${a.id}:${a.pct}`).join("|");
+    if (nextKey !== prevKey) {
+      setShared("t3.usageAlerts", alerts);
+    }
+    const top = alerts.length ? [...alerts].sort((a, b) => b.pct - a.pct)[0] : null;
+    const prevTop = shared("t3.usageAlert");
+    const wasAlert = prevTop && typeof prevTop === "object" && Number(prevTop.pct) >= 90;
+    if (top) {
+      setShared("t3.usageAlert", top);
+      if (!wasAlert) {
+        notify({ title: `${top.provider} usage warning (${top.pct}%)`, body: top.label, level: "warning" });
+      }
+    } else if (wasAlert) {
+      setShared("t3.usageAlert", null);
+    }
+  }
 
-    const projects = Array.isArray(data.projects?.[range]) ? data.projects[range] : [];
-    if (projects.length) {
-      out.push(sectionHeading(t, "By project", projects.length));
-      const max = Math.max(1, ...projects.map((p) => num(p.tokens)));
-      projects.forEach((p, i) => {
-        const name = p.directory === home() ? "~" : baseName(p.directory);
-        const color = spaceColor({ id: p.directory }, i, t);
-        const pct = Math.max(3, Math.min(100, Math.round(num(p.tokens) / max * 100)));
-        out.push(h_flex().id(`t3-usage-project-${i}`).flex_none().mx(12).h(34).gap(8).items_center().tooltip(p.directory || name)
-          .child(avatar(t, name, color, 18))
-          .child(v_flex().flex_1().min_w(0).gap(4)
+  fmtUsd(v) {
+    const n = Number(v) || 0;
+    return n >= 1000 ? `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `$${n.toFixed(2)}`;
+  }
+
+  fmtShortDay(iso) {
+    if (!iso || iso.length < 10) return iso || "";
+    const months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+    const m = Number(iso.slice(5, 7));
+    const d = Number(iso.slice(8, 10));
+    return `${months[(m - 1) % 12] ?? ""} ${d}`.trim();
+  }
+
+  renderChart(t, days, mode, providers) {
+    if (!days || !days.length) return null;
+    const isCost = mode === "cost";
+    const maxVal = Math.max(isCost ? 0.01 : 1, ...days.map((d) => isCost ? (Number(d.cost) || 0) : (Number(d.tokens) || 0)));
+    const provOrder = providers.map((p) => p.id);
+    const chartH = 88;
+    const startLbl = this.fmtShortDay(days[0]?.day);
+    const midLbl = days.length > 2 ? this.fmtShortDay(days[Math.floor(days.length / 2)]?.day) : "";
+    const endLbl = days.length > 1 ? this.fmtShortDay(days[days.length - 1]?.day) : "";
+    return v_flex().flex_none().gap(4).p(10).rounded(8).bg(t.raised).border_1().border_color(t.border)
+      .child(h_flex().items_center().justify_between()
+        .child(div().text_size(11).font_medium().text_color(t.muted).child(isCost ? "Daily cost" : "Daily processed tokens"))
+        .child(div().text_size(10.2).text_color(t.dim).child(isCost ? this.fmtUsd(maxVal) : fmtCompact(maxVal))))
+      .child(h_flex().h(chartH).w_full().items_end().gap(days.length > 35 ? 1 : 2).pt(4).border_b(1).border_color(t.border)
+        .children(days.map((d) => {
+          const total = isCost ? (Number(d.cost) || 0) : (Number(d.tokens) || 0);
+          const colH = total > 0 ? Math.max(2, Math.round((total / maxVal) * (chartH - 6))) : 0;
+          const tip = `${d.day}: ${isCost ? this.fmtUsd(d.cost) : fmtCompact(d.tokens)}`;
+          const segments = [];
+          for (const pid of provOrder) {
+            const pv = d.providers?.[pid];
+            const val = pv ? (isCost ? (Number(pv.cost) || 0) : (Number(pv.tokens) || 0)) : 0;
+            if (val > 0 && total > 0) {
+              const sh = Math.max(1, Math.round((val / total) * colH));
+              segments.push(div().w_full().h(sh).bg(providerColor(pid, t)));
+            }
+          }
+          return v_flex().id(`u-day-${d.day}`).flex_1().min_w(2).h_full().justify_end().tooltip(tip)
+            .when(segments.length > 0, (el) => el.child(v_flex().w_full().overflow_hidden().rounded_t(2).children(segments)))
+            .when(segments.length === 0, (el) => el.child(div().w_full().h(1).bg(t.border)));
+        })))
+      .child(h_flex().justify_between().text_size(9.8).text_color(t.dim)
+        .child(div().child(startLbl))
+        .when(Boolean(midLbl), (el) => el.child(div().child(midLbl)))
+        .child(div().child(endLbl)));
+  }
+
+  usageCostTokensContent(t, mode) {
+    const isCost = mode === "cost";
+    const out = [];
+    if (this.error) out.push(banner(t, this.error));
+    const r = this.usage?.ranges?.[this.range] ?? { cost: 0, cacheSavings: 0, sessions: 0, tokens: {}, providers: [], models: [], days: [] };
+    const tok = r.tokens ?? {};
+    const processed = Number(tok.processed) || 0;
+    const cached = Number(tok.cached) || 0;
+    const uncached = Number(tok.uncached) || 0;
+    const output = Number(tok.output) || 0;
+    const reasoning = Number(tok.reasoning) || 0;
+    const otherOutput = Math.max(0, output - reasoning);
+    const totalCost = Number(r.cost) || 0;
+    const cacheSavings = Number(r.cacheSavings) || 0;
+    const providers = Array.isArray(r.providers) ? r.providers : [];
+    const models = Array.isArray(r.models) ? r.models : [];
+    const days = Array.isArray(r.days) ? r.days : [];
+
+    // Hero total + per-provider breakdown
+    const heroVal = isCost ? this.fmtUsd(totalCost) : fmtCompact(processed);
+    const heroSub = isCost
+      ? `${fmtFull(r.sessions)} session${r.sessions === 1 ? "" : "s"} · API estimate`
+      : `${fmtFull(r.sessions)} session${r.sessions === 1 ? "" : "s"} · ${RANGE_LABEL[this.range] ?? this.range}`;
+    out.push(v_flex().flex_none().px(12).pt(12).gap(10)
+      .child(v_flex().gap(2)
+        .child(div().text_size(26).font_bold().text_color(t.foreground).child(heroVal))
+        .child(div().text_size(11).text_color(t.dim).child(heroSub)))
+      .when(providers.length > 0, (el) => el.child(v_flex().gap(6)
+        .children(providers.map((p) => {
+          const shareBase = isCost ? totalCost : processed;
+          const shareVal = isCost ? (Number(p.cost) || 0) : (Number(p.tokens) || 0);
+          const pct = shareBase > 0 ? (shareVal / shareBase * 100) : 0;
+          const col = providerColor(p.id, t);
+          return v_flex().gap(1)
             .child(h_flex().gap(6).items_center()
-              .child(div().min_w(0).flex_1().truncate().text_size(12.2).text_color(t.foreground).child(name))
-              .child(div().flex_none().text_size(11.3).text_color(t.muted).child(fmtCompact(p.tokens) + " tok"))
-              .child(div().flex_none().text_size(10.8).text_color(t.dim).child(`${num(p.sessions)} sess`)))
-            .child(div().h(4).rounded(2).bg(t.hover).w_full()
-              .child(div().h(4).rounded(2).bg(color).w(`${pct}%`)))));
+              .child(div().size(7).rounded_full().flex_none().bg(col))
+              .child(div().text_size(12).font_medium().text_color(t.foreground).child(providerName(p.id)))
+              .child(div().text_size(10.8).text_color(t.dim).child(`${fmtFull(p.sessions)} sess`))
+              .child(div().flex_1())
+              .child(div().text_size(12).font_semibold().text_color(t.foreground).child(isCost ? this.fmtUsd(p.cost) : fmtCompact(p.tokens))))
+            .child(div().pl(13).text_size(10.5).text_color(t.dim)
+              .child(isCost
+                ? `${pct.toFixed(1)}% of cost · ${fmtCompact(p.tokens)} tokens`
+                : `${pct.toFixed(1)}% of tokens · ${this.fmtUsd(p.cost)}`));
+        })))));
+
+    // Daily chart
+    const chart = this.renderChart(t, days, mode, providers);
+    if (chart) out.push(div().px(12).pt(10).flex_none().child(chart));
+
+    // Totals row
+    const metric = (label, value) => v_flex().flex_1().min_w(0).gap(1)
+      .child(div().text_size(10).text_color(t.dim).truncate().child(label))
+      .child(div().text_size(12.2).font_semibold().text_color(t.foreground).truncate().child(value));
+    out.push(v_flex().flex_none().px(12).pt(12).gap(6)
+      .child(div().text_size(11.2).font_semibold().text_color(t.muted).child("Totals"))
+      .child(h_flex().gap(6).items_start()
+        .child(metric("Processed", fmtCompact(processed)))
+        .child(metric("Cached", fmtCompact(cached)))
+        .child(metric("Uncached", fmtCompact(uncached))))
+      .child(h_flex().gap(6).items_start()
+        .child(metric("Output", fmtCompact(output)))
+        .child(metric("Cache savings", this.fmtUsd(cacheSavings)))
+        .child(metric("Thinking", fmtCompact(reasoning)))));
+
+    // Distribution bar
+    if (isCost && providers.length > 0 && totalCost > 0) {
+      out.push(v_flex().flex_none().px(12).pt(10).gap(5)
+        .child(div().text_size(11.2).font_semibold().text_color(t.muted).child("Cost by provider"))
+        .child(h_flex().h(6).w_full().rounded(3).overflow_hidden().bg(t.hover)
+          .children(providers.filter((p) => (Number(p.cost) || 0) > 0).map((p) =>
+            div().h_full().flex_grow(Math.max(1, Math.round((Number(p.cost) || 0) / totalCost * 1000))).bg(providerColor(p.id, t)))))
+        .child(h_flex().gap(10).flex_wrap().text_size(10.4).text_color(t.dim)
+          .children(providers.map((p) => h_flex().gap(4).items_center()
+            .child(div().size(6).rounded(2).bg(providerColor(p.id, t)))
+            .child(`${providerName(p.id)} ${this.fmtUsd(p.cost)}`)))));
+    } else if (!isCost && processed > 0) {
+      const segs = [
+        { label: "Input", val: uncached, color: t.ansi4 },
+        { label: "Cache read", val: cached, color: t.muted },
+        { label: "Thinking", val: reasoning, color: t.ansi5 },
+        { label: "Other output", val: otherOutput, color: t.foreground },
+      ].filter((s) => s.val > 0);
+      out.push(v_flex().flex_none().px(12).pt(10).gap(5)
+        .child(div().text_size(11.2).font_semibold().text_color(t.muted).child("Tokens by type"))
+        .child(h_flex().h(6).w_full().rounded(3).overflow_hidden().bg(t.hover)
+          .children(segs.map((s) => div().h_full().flex_grow(Math.max(1, Math.round(s.val / processed * 1000))).bg(s.color))))
+        .child(h_flex().gap(10).flex_wrap().text_size(10.4).text_color(t.dim)
+          .children(segs.map((s) => h_flex().gap(4).items_center()
+            .child(div().size(6).rounded(2).bg(s.color))
+            .child(`${s.label} ${fmtCompact(s.val)}`)))));
+    }
+
+    // Breakdown table (Model | Day)
+    out.push(h_flex().flex_none().px(12).pt(14).pb(4).items_center()
+      .child(div().text_size(11.2).font_semibold().text_color(t.muted).child("Breakdown"))
+      .child(div().flex_1())
+      .child(segmented(t, "t3-usage-brk", [{ id: "model", label: "Model" }, { id: "day", label: "Day" }], this.breakdown, (id, cx) => { this.breakdown = id; cx.notify(); })));
+
+    if (this.breakdown === "day") {
+      const revDays = [...days].reverse();
+      const base = isCost ? totalCost : processed;
+      out.push(h_flex().flex_none().px(12).py(4).border_b(1).border_color(t.border).text_size(10).text_color(t.dim)
+        .child(div().flex_1().child("Day"))
+        .child(div().w(62).text_right().child("Cost"))
+        .child(div().w(44).text_right().child("Share"))
+        .child(div().w(54).text_right().child("Tokens")));
+      for (const d of revDays) {
+        const val = isCost ? (Number(d.cost) || 0) : (Number(d.tokens) || 0);
+        const pct = base > 0 ? (val / base * 100) : 0;
+        out.push(h_flex().flex_none().px(12).py(6).border_b(1).border_color(t.border).items_center().text_size(11.2)
+          .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(d.day))
+          .child(div().w(62).text_right().font_medium().text_color(t.foreground).child(this.fmtUsd(d.cost)))
+          .child(div().w(44).text_right().text_color(t.dim).child(`${pct.toFixed(1)}%`))
+          .child(div().w(54).text_right().text_color(t.muted).child(fmtCompact(d.tokens))));
+      }
+    } else {
+      const sorted = isCost
+        ? [...models].sort((a, b) => (b.cost - a.cost) || (b.tokens - a.tokens))
+        : [...models].sort((a, b) => (b.tokens - a.tokens) || (b.cost - a.cost));
+      const base = isCost ? totalCost : processed;
+      out.push(h_flex().flex_none().px(12).py(4).border_b(1).border_color(t.border).text_size(10).text_color(t.dim)
+        .child(div().w(18).child("#"))
+        .child(div().flex_1().child("Model"))
+        .child(div().w(62).text_right().child("Cost"))
+        .child(div().w(44).text_right().child("Share"))
+        .child(div().w(54).text_right().child("Tokens")));
+      sorted.slice(0, 20).forEach((m, i) => {
+        const val = isCost ? (Number(m.cost) || 0) : (Number(m.tokens) || 0);
+        const pct = base > 0 ? (val / base * 100) : 0;
+        const barW = Math.min(100, Math.max(pct > 0 ? 2 : 0, Math.round(pct * 2)));
+        const col = providerColor(m.provider, t);
+        out.push(h_flex().flex_none().px(12).py(6).border_b(1).border_color(t.border).items_center().text_size(11.2)
+          .child(div().w(18).flex_none().text_size(10.2).text_color(t.dim).child(String(i + 1)))
+          .child(v_flex().flex_1().min_w(0).pr(6).gap(3)
+            .child(h_flex().gap(5).items_center().min_w(0)
+              .child(div().size(6).rounded_full().flex_none().bg(col))
+              .child(div().min_w(0).truncate().text_color(t.foreground).child(m.model)))
+            .child(div().h(2).w_full().rounded(1).bg(t.hover)
+              .child(div().h(2).rounded(1).bg(col).w(`${barW}%`))))
+          .child(div().w(62).flex_none().text_right().font_medium()
+            .text_color(m.priced ? t.foreground : t.dim)
+            .child(m.priced ? this.fmtUsd(m.cost) : "Unpriced"))
+          .child(div().w(44).flex_none().text_right().text_color(t.dim).child(`${pct.toFixed(1)}%`))
+          .child(div().w(54).flex_none().text_right().text_color(t.muted).child(fmtCompact(m.tokens))));
       });
     }
 
-    const recent = Array.isArray(data.recent) ? data.recent : [];
-    const cutoff = range === "all" ? 0 : Date.now() - (RANGE_MS[range] ?? 0);
-    const shown = recent.filter((s) => (Number(s.updated) || 0) >= cutoff).slice(0, 15);
-    if (shown.length) {
-      out.push(sectionHeading(t, "Recent sessions", shown.length));
-      for (const s of shown) {
-        const dir = s.directory ? baseName(s.directory) : "~";
-        const tok = num(s.input) + num(s.output) + num(s.cacheRead) + num(s.cacheWrite);
-        const c = num(s.cost);
-        out.push(v_flex().flex_none().mx(12).px(8).py(6).gap(2).rounded(7).hover((x) => x.bg(t.hover))
-          .when(Boolean(s.directory), (el) => el.tooltip(s.directory))
-          .child(h_flex().gap(8).items_center()
-            .child(div().flex_1().min_w(0).truncate().text_size(12.2).text_color(t.foreground).child(s.title || "Untitled session"))
-            .child(div().flex_none().text_size(11).text_color(t.muted).child(fmtCompact(tok) + " tok")))
-          .child(h_flex().gap(6).items_center().text_size(10.8).text_color(t.dim)
-            .child(div().flex_none().max_w(140).truncate().child(dir))
-            .child(div().flex_none().child("·"))
-            .child(div().min_w(0).flex_1().truncate().child(s.model || "unknown model"))
-            .when(c > 0, (el) => el.child(div().flex_none().child(`· $${c.toFixed(2)}`)))
-            .child(div().flex_none().child("· " + relTime(s.updated)))));
-      }
-    }
-    if (!projects.length && !shown.length) {
+    if (!providers.length && !models.length) {
       out.push(stateBox(t, {
         icon: "mods/t3-tools/usage.svg", title: "No usage in this range",
-        body: "Start an OpenCode session in this range and refresh to see its tokens here.",
+        body: "No provider usage records matched this date range.",
       }));
     }
-    out.push(div().h(12).flex_none());
+    out.push(div().h(14).flex_none());
+    return out;
+  }
+
+  usageLimitsContent(t) {
+    const out = [];
+    const liveProviders = this.limits?.providers ?? [];
+    const errs = this.limits?.errors ?? [];
+    const r24 = this.usage?.ranges?.["24h"];
+    const budgetId = shared("t3.usageBudget") || "off";
+    const budget = USAGE_BUDGETS.find((b) => b.id === budgetId) ?? USAGE_BUDGETS[0];
+
+    // Summary bar
+    const totalCrit = liveProviders.reduce(
+      (n, p) => n + (p.limits ?? []).filter((l) => !l.disabled && Math.round(Number(l.pct) || 0) >= 90).length,
+      0,
+    );
+    if (liveProviders.length || this.loadedAt) {
+      out.push(h_flex().flex_none().px(14).pt(12).pb(2).gap(8).items_center()
+        .child(div().text_size(11).text_color(t.muted)
+          .child(`${liveProviders.length} live provider${liveProviders.length === 1 ? "" : "s"}`))
+        .when(totalCrit > 0, (el) => el.child(pill(t, `${totalCrit} at limit`, t.blocked)))
+        .when(liveProviders.length > 0 && totalCrit === 0, (el) => el.child(pill(t, "All healthy", t.done)))
+        .child(div().flex_1())
+        .when(Boolean(this.loadedAt), (el) => el.child(div().text_size(10.5).text_color(t.dim).child(`updated ${relTime(this.loadedAt)}`))));
+    }
+
+    // Live quota providers — compact single card per provider (Breakdown style)
+    if (liveProviders.length) {
+      for (const p of liveProviders) {
+        const col = providerColor(p.id, t);
+        const pCrit = (p.limits ?? []).filter((l) => !l.disabled && Math.round(Number(l.pct) || 0) >= 90).length;
+        out.push(v_flex().flex_none().mx(14).mt(10).rounded(10).bg(t.raised).border_1().border_color(pCrit > 0 ? t.blocked + "66" : t.border).overflow_hidden()
+          .child(h_flex().px(12).py(8).gap(7).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+            .child(div().size(7).rounded_full().flex_none().bg(col))
+            .child(div().text_size(12).font_semibold().text_color(t.foreground).child(p.name || providerName(p.id)))
+            .child(div().flex_1())
+            .when(pCrit > 0, (el) => el.child(pill(t, `${pCrit} at limit`, t.blocked)))
+            .when(pCrit === 0, (el) => el.child(div().text_size(10.2).text_color(t.dim).child("Healthy"))))
+          .children((p.limits ?? []).map((l, idx) => {
+            const disabled = Boolean(l.disabled);
+            const pct = disabled ? 0 : Math.max(0, Math.min(100, Math.round(Number(l.pct) || 0)));
+            const isCrit = !disabled && pct >= 90;
+            const isWarn = !disabled && pct >= 70 && pct < 90;
+            const barCol = isCrit ? t.blocked : isWarn ? t.ansi3 : col;
+            return v_flex().flex_none().px(12).py(8).gap(5)
+              .when(idx > 0, (el) => el.border_t(1).border_color(t.border))
+              .when(isCrit, (el) => el.bg(t.blocked + "10"))
+              .child(h_flex().gap(8).items_center()
+                .child(div().flex_1().min_w(0).truncate().text_size(11.6).font_medium().text_color(disabled ? t.dim : t.foreground).child(l.label || "Quota"))
+                .when(!disabled && Boolean(l.reset), (el) => el.child(div().flex_none().px(5).py(1).rounded(4).bg(t.surface).text_size(9.8).text_color(t.dim).child(`↻ ${l.reset}`)))
+                .when(disabled, (el) => el.child(div().flex_none().px(5).py(1).rounded(4).bg(t.surface).text_size(9.8).text_color(t.dim).child("Disabled")))
+                .when(!disabled, (el) => el.child(div().w(42).flex_none().text_right().text_size(12).font_semibold()
+                  .text_color(isCrit ? t.blocked : isWarn ? t.ansi3 : t.foreground).child(`${pct}%`))))
+              .when(!disabled, (el) => el.child(div().h(4).w_full().rounded(2).bg(t.surface).overflow_hidden()
+                .child(div().h_full().rounded(2).bg(barCol).w(`${Math.max(pct > 0 ? 2 : 0, pct)}%`))))
+              .when(disabled, (el) => el.child(div().text_size(10).text_color(t.dim).child("Paused while weekly limit is reached")));
+          })));
+      }
+    } else {
+      const errMsg = String(errs[0]?.message || "");
+      const needsLogin = /sign in|login|auth/i.test(errMsg);
+      out.push(v_flex().flex_none().mx(14).mt(14).p(14).gap(8).rounded(10).bg(t.raised).border_1().border_color(t.border)
+        .child(h_flex().gap(7).items_center()
+          .child(svg("mods/t3-tools/usage.svg").size(15).flex_none().text_color(t.muted))
+          .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child("Live quota limits unavailable")))
+        .child(div().text_size(11.5).line_height("17px").text_color(t.muted)
+          .child(needsLogin
+            ? `${errMsg} — run \`agy login\` once in your terminal; after that, Herdr calls \`agy usage --json\` automatically.`
+            : (errMsg || "Run `agy login` once in your terminal to enable automatic Antigravity quota limits.")))
+        .child(h_flex().pt(2).gap(6).items_center()
+          .child(button(t, "t3-limits-retry", "Retry", (_e, cx) => this.refreshUsage(cx)))));
+    }
+
+    // 24h budget per provider (only when enabled)
+    if (budget.kind && r24?.providers?.length) {
+      out.push(v_flex().flex_none().px(14).pt(16).gap(8)
+        .child(h_flex().items_center().justify_between()
+          .child(div().text_size(11.5).font_semibold().text_color(t.muted).child("Daily budget"))
+          .child(div().text_size(10.5).text_color(t.dim).child(`limit: ${budget.label}`)))
+        .child(v_flex().rounded(10).bg(t.raised).border_1().border_color(t.border).overflow_hidden()
+          .children(r24.providers.map((p, idx) => {
+            const used = budget.kind === "cost" ? (Number(p.cost) || 0) : (Number(p.tokens) || 0);
+            const pct = Math.round((used / budget.limit) * 100);
+            const barCol = pct >= 90 ? t.blocked : pct >= 70 ? t.ansi3 : providerColor(p.id, t);
+            return v_flex().flex_none().px(12).py(10).gap(6)
+              .when(idx > 0, (el) => el.border_t(1).border_color(t.border))
+              .child(h_flex().gap(7).items_center()
+                .child(div().size(7).rounded_full().flex_none().bg(providerColor(p.id, t)))
+                .child(div().flex_1().text_size(12).font_medium().text_color(t.foreground).child(providerName(p.id)))
+                .child(div().text_size(11).text_color(t.dim).child(budget.kind === "cost" ? this.fmtUsd(used) : fmtCompact(used)))
+                .child(div().w(38).text_right().text_size(12).font_semibold().text_color(barCol).child(`${pct}%`)))
+              .child(div().h(6).w_full().rounded(3).bg(t.surface).overflow_hidden()
+                .child(div().h_full().rounded(3).bg(barCol).w(`${Math.min(100, Math.max(pct > 0 ? 2 : 0, pct))}%`)));
+          }))));
+    }
+
+    // OpenCode subproviders — crisp compact table
+    const subproviders = this.limits?.subproviders ?? [];
+    if (subproviders.length) {
+      out.push(v_flex().flex_none().px(14).pt(16).gap(8)
+        .child(h_flex().items_center().justify_between()
+          .child(div().text_size(11.5).font_semibold().text_color(t.muted).child("OpenCode providers"))
+          .child(div().text_size(10.5).text_color(t.dim).child("local token usage")))
+        .child(v_flex().rounded(10).bg(t.raised).border_1().border_color(t.border).overflow_hidden()
+          .child(h_flex().px(12).py(7).bg(t.chrome).border_b(1).border_color(t.border).text_size(10.2).font_medium().text_color(t.dim)
+            .child(div().flex_1().child("Provider"))
+            .child(div().w(54).text_right().child("24h"))
+            .child(div().w(54).text_right().child("7d"))
+            .child(div().w(58).text_right().child("All")))
+          .children(subproviders.map((sp, idx) => {
+            const col = providerColor(sp.id, t);
+            const hasActivity = (sp.tokAll || 0) > 0;
+            const used = budget.kind === "cost" ? (Number(sp.cost24) || 0) : (Number(sp.tok24) || 0);
+            const pct = budget.kind ? Math.round((used / budget.limit) * 100) : null;
+            const isCrit = pct !== null && pct >= 90;
+            return h_flex().flex_none().px(12).py(8).gap(6).items_center()
+              .when(idx > 0, (el) => el.border_t(1).border_color(t.border))
+              .when(isCrit, (el) => el.bg(t.blocked + "14"))
+              .child(h_flex().flex_1().min_w(0).gap(7).items_center()
+                .child(div().size(7).rounded_full().flex_none().bg(col).opacity(hasActivity ? 1 : 0.45))
+                .child(v_flex().min_w(0).flex_1()
+                  .child(div().truncate().text_size(11.8).font_medium().text_color(hasActivity ? t.foreground : t.dim).child(providerName(sp.id)))
+                  .child(div().text_size(9.8).text_color(t.dim)
+                    .child(`${sp.sessions} sess${sp.costAll > 0 ? ` · ${this.fmtUsd(sp.costAll)}` : ""}`))))
+              .child(div().w(54).flex_none().text_right().text_size(11.2)
+                .text_color(isCrit ? t.blocked : sp.tok24 > 0 ? t.foreground : t.dim)
+                .child(sp.tok24 > 0 ? fmtCompact(sp.tok24) : "—"))
+              .child(div().w(54).flex_none().text_right().text_size(11.2)
+                .text_color(sp.tok7d > 0 ? t.muted : t.dim)
+                .child(sp.tok7d > 0 ? fmtCompact(sp.tok7d) : "—"))
+              .child(div().w(58).flex_none().text_right().text_size(11.2)
+                .text_color(sp.tokAll > 0 ? t.muted : t.dim)
+                .child(sp.tokAll > 0 ? fmtCompact(sp.tokAll) : "—"));
+          }))));
+    }
+
+    // Alert threshold card
+    out.push(v_flex().flex_none().mx(14).mt(16).p(12).gap(8).rounded(10).bg(t.raised).border_1().border_color(t.border)
+      .child(div().text_size(11).font_medium().text_color(t.muted).child("Daily alert threshold (≥90% per provider)"))
+      .child(h_flex().gap(5).items_center().flex_wrap()
+        .children(USAGE_BUDGETS.map((b) => {
+          const on = budgetId === b.id;
+          return div().id(`t3-budget-${b.id}`).h(23).px(8).flex_none().flex().items_center().rounded(5).cursor_pointer().text_size(10.8)
+            .when(on, (el) => el.bg(t.selected).text_color(t.foreground).font_semibold())
+            .when(!on, (el) => el.bg(t.surface).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
+            .on_click((_e, cx) => {
+              setShared("t3.usageBudget", b.id);
+              this.evaluateUsageAlert(this.usage, this.limits);
+              cx.notify();
+            })
+            .child(b.label);
+        }))));
+
+    // Notes footer
+    const notes = this.limits?.notes ?? [];
+    if (notes.length) {
+      out.push(v_flex().flex_none().px(14).pt(10).gap(2)
+        .children(notes.map((n) => div().text_size(10.2).text_color(t.dim).child(`· ${n}`))));
+    }
+
+    out.push(div().h(16).flex_none());
     return out;
   }
 
@@ -591,35 +1306,42 @@ export default class T3Tools extends View {
 
   renderUsage(cx, t) {
     this.maybeActivate(cx);
+    const inSearch = this.mode === "usages";
     const head = v_flex().flex_none().border_b(1).border_color(t.border)
       .child(h_flex().h(38).px(12).gap(8).items_center()
         .child(svg("mods/t3-tools/usage.svg").size(15).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_medium().text_color(t.foreground)
-          .child(this.mode === "usage" ? "Usage" : "Find usages"))
-        .when(this.mode === "usage" && this.loading && this.loaded, (el) => el.child(spinner(t, 12)))
-        .when(this.mode === "usage", (el) => el.child(iconButton(t, "t3-usage-refresh", "mods/t3-tools/refresh.svg", "Refresh usage", (_e, cx) => this.refreshUsage(cx), { spin: this.loading && !this.loaded }))))
-      .child(h_flex().px(12).pb(8).gap(8).items_center()
+          .child(inSearch ? "Find usages" : "Usage"))
+        .when(!inSearch && this.loading && this.loaded, (el) => el.child(spinner(t, 12)))
+        .child(iconButton(t, "t3-usage-search-toggle", "mods/workspace-chrome/search.svg", inSearch ? "Back to Usage" : "Find usages", (_e, cx) => {
+          this.mode = inSearch ? "cost" : "usages";
+          cx.notify();
+        }, { active: inSearch }))
+        .when(!inSearch, (el) => el.child(iconButton(t, "t3-usage-refresh", "mods/t3-tools/refresh.svg", "Refresh usage", (_e, cx) => this.refreshUsage(cx), { spin: this.loading && !this.loaded }))))
+      .when(!inSearch, (el) => el.child(h_flex().px(12).pb(8).gap(6).items_center()
         .child(segmented(t, "t3-usage-mode", USAGE_MODES, this.mode, (id, cx) => { this.mode = id; cx.notify(); }))
         .child(div().flex_1())
-        .when(this.mode === "usage", (el) => el.child(segmented(t, "t3-usage-range", USAGE_RANGES, this.range, (id, cx) => { this.range = id; cx.notify(); }))));
+        .when(this.mode === "cost" || this.mode === "tokens", (x) => x.child(segmented(t, "t3-usage-range", USAGE_RANGES, this.range, (id, cx) => { this.range = id; cx.notify(); })))));
     let content;
-    if (this.mode === "usages") {
+    if (inSearch) {
       content = this.usageSearchBody(t);
     } else if (this.loading && !this.loaded) {
-      content = [loadingState(t, "Reading OpenCode usage…")];
+      content = [loadingState(t, "Reading usage data…")];
     } else if (!this.loaded && !this.usage) {
       content = [stateBox(t, {
         icon: "mods/t3-tools/usage.svg", tone: this.error ? "error" : "muted",
-        title: this.error ? "Couldn't read usage" : "Read OpenCode usage",
-        body: this.error ?? "Usage is read from OpenCode's local session database, with nothing sent anywhere.",
+        title: this.error ? "Couldn't read usage" : "Read usage",
+        body: this.error ?? "Usage is read from local provider caches with nothing sent anywhere.",
         action: "Retry", id: "t3-usage-retry", onAction: (_e, cx) => this.refreshUsage(cx),
       })];
+    } else if (this.mode === "limits") {
+      content = this.usageLimitsContent(t);
     } else {
-      content = this.usageContent(t);
+      content = this.usageCostTokensContent(t, this.mode === "tokens" ? "tokens" : "cost");
     }
     return v_flex().id("t3-usage").size_full().min_h(0).text_color(t.foreground).text_size(13)
       .child(head)
-      .when(this.mode === "usages" && Boolean(this.searchInput), (el) => el.child(h_flex().id("t3-usage-search").mx(12).mt(8).h(34).flex_none().px(10).gap(8).items_center().rounded(8)
+      .when(inSearch && Boolean(this.searchInput), (el) => el.child(h_flex().id("t3-usage-search").mx(12).mt(8).h(34).flex_none().px(10).gap(8).items_center().rounded(8)
         .border_1().border_color(t.border).bg(t.input).cursor_text()
         .child(svg("mods/workspace-chrome/search.svg").size(14).flex_none().text_color(t.dim))
         .child(Input.new(this.searchInput).flex_1().h_full().text_size(12.5).text_color(t.foreground))
@@ -847,6 +1569,20 @@ export default class T3Tools extends View {
       .slice(0, 6);
 
     const out = [];
+    const rawAlerts = shared("t3.usageAlerts");
+    const usageAlerts = Array.isArray(rawAlerts) ? rawAlerts.filter((a) => a && Number(a.pct) >= 90) : [];
+    const rawUsageAlert = shared("t3.usageAlert");
+    const fallbackAlert = !usageAlerts.length && rawUsageAlert && typeof rawUsageAlert === "object" && Number(rawUsageAlert.pct) >= 90 ? [rawUsageAlert] : [];
+    for (const ua of [...usageAlerts, ...fallbackAlert]) {
+      out.push(h_flex().id(`t3-inbox-usage-alert-${ua.id ?? ua.provider ?? "q"}`).flex_none().mt(6).px(10).py(8).gap(8).rounded(9)
+        .bg(t.blocked + "22").border_1().border_color(t.blocked).cursor_pointer().hover((s) => s.bg(t.blocked + "33"))
+        .on_click(() => { setShared("t3.panel", "usage"); run("layout.select", { stack: "panel-body", child: "usage" }); run("layout.show", { id: "panel" }); })
+        .child(svg("mods/t3-tools/attention.svg").size(14).flex_none().text_color(t.blocked))
+        .child(v_flex().flex_1().min_w(0).gap(1)
+          .child(div().text_size(12.2).font_semibold().text_color(t.foreground).child(`${ua.provider || "Usage"} warning (${ua.pct}%)`))
+          .child(div().text_size(11).text_color(t.muted).truncate().child(ua.label || "Usage reached ≥90%")))
+        .child(pill(t, "≥90%", t.blocked)));
+    }
     if (needs.length) {
       out.push(sectionHeading(t, "Needs you", needs.length, { px: 6, color: t.muted }));
       for (const c of needs) out.push(this.inboxAttentionCard(t, c));

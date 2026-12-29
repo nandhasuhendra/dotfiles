@@ -3,7 +3,7 @@
 // expandable file lists, previews diffs across any repo, and commits per repo.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, checking } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, checking, shared, setShared } from "herdr";
 
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 const wideGlyph = /[\p{Ideographic}\p{Emoji_Presentation}\p{Extended_Pictographic}\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\ufe10-\ufe19\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6]/gu;
@@ -106,6 +106,7 @@ export default class T3Changes extends View {
   init(_props, cx) {
     this.repos = [];
     this.collapsed = new Map(); // repoPath -> bool (default: clean collapsed, dirty expanded)
+    this.selectedRepoPath = null; // null = All repos
     this.onlyDirty = false;
     this.openKey = null; // "repoPath::filePath"
     this.openRepo = null;
@@ -247,6 +248,7 @@ export default class T3Changes extends View {
       this.context = { key: nextKey, on, dirtyAt: 0, pollAt: 0 };
       this.repos = [];
       this.collapsed = new Map();
+      this.selectedRepoPath = null;
       this.openKey = null;
       this.openRepo = null;
       this.openFile = null;
@@ -311,6 +313,11 @@ export default class T3Changes extends View {
         this.error = null;
         context.dirtyAt = 0;
         context.pollAt = Date.now() + 12000;
+
+        // Clear stale repo focus if it's no longer in the discovered list.
+        if (this.selectedRepoPath && !scanned.some((r) => r.path === this.selectedRepoPath)) {
+          this.selectedRepoPath = null;
+        }
 
         // Default collapse: dirty repos expanded, clean repos collapsed.
         for (const r of scanned) {
@@ -417,7 +424,30 @@ export default class T3Changes extends View {
     cx.notify();
   }
 
+  selectRepo(repoPath, cx) {
+    this.selectedRepoPath = repoPath;
+    if (this.scanRoot && repoPath) {
+      const prev = shared("t3.selectedRepo");
+      const next = (prev && typeof prev === "object" && !Array.isArray(prev)) ? { ...prev } : {};
+      next[this.scanRoot] = repoPath;
+      setShared("t3.selectedRepo", next);
+    }
+    if (repoPath) {
+      this.collapsed.set(repoPath, false);
+      const repo = this.repos.find((r) => r.path === repoPath);
+      if (repo && repo.files.length && this.openRepo?.path !== repoPath) {
+        this.pick(repo, repo.files[0], cx);
+        return;
+      }
+    }
+    cx.notify();
+  }
+
   targetRepo() {
+    if (this.selectedRepoPath) {
+      const focused = this.repos.find((r) => r.path === this.selectedRepoPath);
+      if (focused && focused.files.length) return focused;
+    }
     if (this.openRepo && this.openRepo.files.length) return this.openRepo;
     return this.repos.find((r) => r.files.length) ?? null;
   }
@@ -469,7 +499,8 @@ export default class T3Changes extends View {
   }
 
   renderRepoList(t) {
-    const visibleRepos = this.onlyDirty ? this.repos.filter((r) => r.files.length > 0) : this.repos;
+    const focused = this.selectedRepoPath ? this.repos.filter((r) => r.path === this.selectedRepoPath) : this.repos;
+    const visibleRepos = this.onlyDirty && !this.selectedRepoPath ? focused.filter((r) => r.files.length > 0) : focused;
     if (!visibleRepos.length) {
       return [div().px(10).py(12).text_size(12).text_color(t.dim)
         .child(this.error || (this.loading ? "Scanning repositories…" : this.repos.length ? "No uncommitted changes across repos" : "No git repository found"))];
@@ -477,7 +508,7 @@ export default class T3Changes extends View {
     const items = [];
     const multi = this.repos.length > 1;
     for (const r of visibleRepos) {
-      const isCollapsed = Boolean(this.collapsed.get(r.path));
+      const isCollapsed = this.selectedRepoPath ? false : Boolean(this.collapsed.get(r.path));
       const dirty = r.files.length > 0;
       const name = repoLabel(r);
       if (multi || r.error || !dirty) {
@@ -557,7 +588,7 @@ export default class T3Changes extends View {
         .child(div().flex_1())
         .when(totalAdd > 0, (el) => el.child(div().text_size(11).text_color(t.ansi2).child(`+${totalAdd}`)))
         .when(totalDel > 0, (el) => el.child(div().text_size(11).text_color(t.ansi1).child(`−${totalDel}`)))
-        .when(multi, (el) => el.child(div().id("t3-chg-filter").h(22).px(6).flex_none().flex().items_center().rounded(5)
+        .when(multi && !this.selectedRepoPath, (el) => el.child(div().id("t3-chg-filter").h(22).px(6).flex_none().flex().items_center().rounded(5)
           .bg(this.onlyDirty ? t.selected : t.raised).text_size(10.5).text_color(this.onlyDirty ? t.foreground : t.muted)
           .cursor_pointer().hover((s) => s.bg(t.selected)).tooltip("Toggle showing clean repos")
           .on_click((_e, cx) => { this.onlyDirty = !this.onlyDirty; cx.notify(); })
@@ -568,6 +599,22 @@ export default class T3Changes extends View {
           .child(this.loading
             ? svg("mods/workspace-chrome/spinner.svg").size(13).spin(900)
             : svg("mods/t3-tools/refresh.svg").size(13))))
+      .when(multi, (el) => el.child(h_flex().id("t3-chg-repo-bar").flex_none().w_full().px(10).py(6).gap(4).items_center().flex_wrap().border_b(1).border_color(t.border)
+        .child(h_flex().id("t3-chg-repo-all").h(22).px(7).flex_none().items_center().rounded(5).cursor_pointer().text_size(11)
+          .when(!this.selectedRepoPath, (x) => x.bg(t.selected).text_color(t.foreground).font_medium())
+          .when(Boolean(this.selectedRepoPath), (x) => x.bg(t.raised).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
+          .on_click((_e, cx) => this.selectRepo(null, cx))
+          .child("All"))
+        .children(this.repos.map((r) => {
+          const on = this.selectedRepoPath === r.path;
+          const cnt = r.totalFiles ?? r.files.length;
+          return h_flex().id(`t3-chg-repo-${r.path}`).h(22).px(7).flex_none().gap(4).items_center().rounded(5).cursor_pointer().text_size(11)
+            .when(on, (x) => x.bg(t.selected).text_color(t.foreground).font_medium())
+            .when(!on, (x) => x.bg(t.raised).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
+            .on_click((_e, cx) => this.selectRepo(r.path, cx))
+            .child(repoLabel(r))
+            .when(cnt > 0, (x) => x.child(div().text_size(9.8).text_color(on ? t.accent : t.dim).child(String(cnt))));
+        }))))
       .child(div().flex_1().min_h(80).max_h(260).relative().border_b(1).border_color(t.border)
         .child(v_flex().id("t3-changes-list").absolute().inset_0().overflow_y_scroll().p(6).gap(2).children(items))
         .child(Scrollbar.vertical("t3-changes-list").absolute().inset_0()))
