@@ -137,13 +137,13 @@ export default class FilesMenu extends View {
     return box
       .when(has && !this.p.dir && isMarkdown(this.p.path), (el) => el
         .child(item("md-preview", "Open in Docs (Preview)", () => {
-          setShared("t3.docRequest", { file: this.abs(this.p.path), cwd: this.p.root, on: this.p.on, mode: "preview", ts: Date.now() });
+          setShared("meherdr.docRequest", { file: this.abs(this.p.path), cwd: this.p.root, on: this.p.on, mode: "preview", ts: Date.now() });
           run("layout.select", { stack: "panel-body", child: "docs" });
           run("layout.show", { id: "panel" });
           this.close();
         }))
         .child(item("md-raw", "Open in Docs (Raw)", () => {
-          setShared("t3.docRequest", { file: this.abs(this.p.path), cwd: this.p.root, on: this.p.on, mode: "raw", ts: Date.now() });
+          setShared("meherdr.docRequest", { file: this.abs(this.p.path), cwd: this.p.root, on: this.p.on, mode: "raw", ts: Date.now() });
           run("layout.select", { stack: "panel-body", child: "docs" });
           run("layout.show", { id: "panel" });
           this.close();

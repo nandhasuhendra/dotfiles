@@ -1,8 +1,8 @@
-// Meherdr sidebar (Catppuccin Mocha + T3 Code conversation card layout):
+// Meherdr sidebar (Catppuccin Mocha + Coordinator-style project tree):
 // - Resolves active harness conversation titles for Antigravity (agy) and OpenCode
 //   from local read-only caches when tabs aren't manually named.
 // - Flat seamless chrome matching the Meherdr top bar and pane headers.
-import { View, div, image, svg } from "gpui-kit";
+import { View, div, image, svg, Background, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, appHome, exec, home, keys, layout, openOverlay, props, run, setAgentOrder, setShared, shared, spaces, panes, settings, terminals, theme, updates, window, checking } from "herdr";
 import { findNode, hideSidebar } from "./sidebar.js";
@@ -33,16 +33,16 @@ function toggleSideFull() {
   const root = layout();
   const sidebar = findNode(root, "sidebar");
   const panel = findNode(root, "panel");
-  if (shared("t3.sideFull")) {
-    setShared("t3.sideFull", false);
+  if (shared("meherdr.sideFull")) {
+    setShared("meherdr.sideFull", false);
     run("layout.show", { id: "work" });
     run("layout.show", { id: "main" });
-    run("layout.resize", { id: "sidebar", px: Number(shared("t3.sidePx")) || 288 });
+    run("layout.resize", { id: "sidebar", px: Number(shared("meherdr.sidePx")) || 288 });
   } else {
-    const curSide = Number(shared("t3.sideW")) || sidebar?.size?.px || 288;
-    const curWork = Number(shared("t3.workW")) || 0;
-    if (curSide < 1000) setShared("t3.sidePx", curSide);
-    setShared("t3.sideFull", true);
+    const curSide = Number(shared("meherdr.sideW")) || sidebar?.size?.px || 288;
+    const curWork = Number(shared("meherdr.workW")) || 0;
+    if (curSide < 1000) setShared("meherdr.sidePx", curSide);
+    setShared("meherdr.sideFull", true);
     if (panel && !panel.hidden && curWork > 0) {
       const totalW = curSide + curWork;
       const panelW = Math.max(300, Math.min(totalW - 360, panel.size?.px || 440));
@@ -264,7 +264,7 @@ function tokenOf(a) {
   return `${a.status}:${a.since ?? ""}`;
 }
 function dismissedMap() {
-  const value = shared("t3.dismissed");
+  const value = shared("meherdr.dismissed");
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 function isDismissed(a, map) {
@@ -272,7 +272,7 @@ function isDismissed(a, map) {
 }
 
 function groupMode() {
-  const value = shared("t3.groupBy");
+  const value = shared("meherdr.groupBy");
   return value === "machine" || value === "status" ? value : "project";
 }
 
@@ -286,6 +286,57 @@ function spaceColor(space, index, t) {
   const stored = colors && typeof colors === "object" && !Array.isArray(colors) ? colors[space.id] : null;
   const name = stored ?? PALETTE[index % PALETTE.length];
   return /^#[0-9a-f]{6}/i.test(name ?? "") ? name.slice(0, 7) : (t[name] ?? t[PALETTE[0]]);
+}
+
+function rgb(hex) {
+  const cleanHex = String(hex ?? "#89b4fa").replace("#", "");
+  const full = cleanHex.length >= 6 ? cleanHex.slice(0, 6) : "89b4fa";
+  return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
+}
+
+function toHex(parts) {
+  return "#" + parts.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
+}
+
+function mixHex(a, b, f) {
+  const ra = rgb(a), rb = rgb(b);
+  return toHex(ra.map((v, i) => v + (rb[i] - v) * f));
+}
+
+function luminance(hex) {
+  const [r, g, b] = rgb(hex).map((v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function roundedPath(r = 28) {
+  const e = `${100 - r}%`, s = `${r}%`;
+  return PathBuilder.fill()
+    .move_to(s, 0).line_to(e, 0).arc_to(s, s, 0, false, true, "100%", s)
+    .line_to("100%", e).arc_to(s, s, 0, false, true, e, "100%")
+    .line_to(s, "100%").arc_to(s, s, 0, false, true, 0, e)
+    .line_to(0, s).arc_to(s, s, 0, false, true, s, 0)
+    .close().build();
+}
+
+const TILE_SHAPE = roundedPath(28);
+
+function spaceTile(name, baseHex, size = 18) {
+  const base = /^#[0-9a-f]{6}/i.test(baseHex ?? "") ? baseHex.slice(0, 7) : "#89b4fa";
+  const fill = Background.linear_gradient(
+    180,
+    Background.stop(mixHex(base, "#ffffff", 0.18), 0),
+    Background.stop(mixHex(base, "#000000", 0.14), 1),
+  );
+  const dark = luminance(base) > 0.3;
+  const letter = dark ? mixHex(base, "#000000", 0.82) : mixHex(base, "#ffffff", 0.94);
+  const ch = ([...String(name ?? "?").trim()][0] || "?").toUpperCase();
+  return div().relative().size(size).flex_none()
+    .child(globalThis.window.paint_path(TILE_SHAPE, fill).absolute().top(0).left(0).size_full())
+    .child(h_flex().absolute().top(0).left(0).size_full().items_center().justify_center()
+      .child(div().text_size(Math.round(size * 0.6)).font_bold().text_color(letter).child(ch)));
 }
 
 function monogram(name) {
@@ -344,11 +395,18 @@ function subAgentBadge(t, helpers) {
     .child(div().text_size(10.8).font_medium().text_color(color).child(`+${helpers.length}`));
 }
 
-function threadCard(t, card) {
+function compactUsage(usage) {
+  if (!usage || (!(usage.tokens > 0) && !(usage.cost > 0))) return null;
+  const parts = [];
+  if (usage.tokens > 0) parts.push(fmtTok(usage.tokens));
+  if (usage.cost > 0) parts.push(`$${Number(usage.cost).toFixed(2)}`);
+  return parts.join(" · ");
+}
+
+function threadCard(t, card, opts = {}) {
+  const { tree = false, isLast = false, showSpace = false } = opts;
   const { tab, space, lead, agent, status, helpers, dismissed, color, usage } = card;
-  const usageText = usage && (usage.tokens > 0 || usage.cost > 0)
-    ? `${fmtTok(usage.tokens)} tok${usage.cost > 0 ? ` · $${Number(usage.cost).toFixed(2)}` : ""}`
-    : null;
+  const usageText = compactUsage(usage);
   const on = Boolean(space.active && tab.active);
   const pinned = Boolean(agent?.pinned);
   const timeAt = status === "working"
@@ -357,11 +415,8 @@ function threadCard(t, card) {
   const timeText = ago(timeAt);
   const showBlocked = status === "blocked" && !dismissed;
   const showDone = status === "done" && !dismissed;
-  const accentColor = showBlocked ? t.blocked : showDone ? t.done : status === "working" ? t.working : null;
-  const badgeBg = hexAlpha(color, "28");
   const helperEl = subAgentBadge(t, helpers);
   const program = agent?.program ?? lead?.program;
-  const ws = workspaceLabel(space);
 
   const tipParts = [
     `${space.name} / ${card.title}`,
@@ -369,47 +424,67 @@ function threadCard(t, card) {
     space.branch ? `branch: ${space.branch}` : null,
     program?.name ? `agent: ${program.name}` : null,
     status ? `status: ${status}` : null,
+    usageText ? `usage: ${usageText}` : null,
     helpers.length ? `helpers: ${helpers.length}` : null,
   ].filter(Boolean);
 
-  return h_flex().id(`t3-thread-${tab.id}`).relative().flex_none().rounded(7).overflow_hidden()
+  const dotColor = showBlocked ? t.blocked : showDone ? t.done : null;
+  const rowContent = h_flex().flex_1().min_w(0).h(tree ? 26 : 28).px(tree ? 6 : 8).gap(6.5).items_center().rounded(5)
     .when(on, (el) => el.bg(t.selected))
-    .when(!on && showBlocked, (el) => el.bg(hexAlpha(t.blocked, "12")))
+    .when(!on && showBlocked, (el) => el.bg(hexAlpha(t.blocked, "10")))
     .hover((s) => s.bg(on ? t.selected : t.hover))
+    .child(agentGlyph(program, lead, 13, t, on || status === "working" || showBlocked))
+    .when(showSpace, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(space.name)))
+    .when(pinned, (el) => el.child(svg("mods/workspace-chrome/pin.svg").size(9.5).flex_none().text_color(t.dim)))
+    .child(div().flex_1().min_w(0).truncate().text_size(12.2)
+      .when(on, (el) => el.font_medium())
+      .text_color(on || showBlocked || showDone ? t.foreground : status === "working" ? t.foreground : t.muted)
+      .child(card.title))
+    .when(Boolean(usageText), (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).child(usageText)))
+    .when(Boolean(helperEl), (el) => el.child(helperEl))
+    .when(status === "working", (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(10.5).flex_none().text_color(t.working).spin(900)))
+    .when(Boolean(dotColor), (el) => el.child(div().size(6).rounded_full().flex_none().bg(dotColor)))
+    .when(!dotColor && status !== "working" && Boolean(timeText), (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).opacity(0.7).child(timeText)));
+
+  return h_flex().id(`meherdr-thread-${tab.id}`).relative().flex_none().h(tree ? 26 : 28).items_center()
+    .when(tree, (el) => el.pl(30).pr(2)
+      // Smooth rounded L-shaped tree connector (matching Coordinator style)
+      .when(!isLast, (x) => x.child(div().absolute().left(16).top(0).w(1.5).h("100%").bg(t.border)))
+      .child(div().absolute().left(16).top(0).w(12).h(14).border_l(1.5).border_b(1.5).border_color(t.border).rounded_bl(5)))
+    .when(!tree, (el) => el.px(2))
     .cursor_pointer()
     .tooltip(tipParts.join(" · "))
     .on_click(() => jumpTo(card))
     .on_mouse_down("right", (e, cx) => rightClickTab(card, e, cx))
-    .when(Boolean(accentColor), (el) => el.child(div().w(2.5).h_full().flex_none().bg(accentColor)))
-    .child(v_flex().flex_1().min_w(0).px(9).py(7).gap(3.5)
-      .child(h_flex().gap(6).items_center()
-        .child(h_flex().size(17).flex_none().rounded(4).bg(badgeBg).items_center().justify_center()
-          .text_color(color).text_size(8.8).font_bold().child(monogram(space.name)))
-        .when(pinned, (el) => el.child(svg("mods/workspace-chrome/pin.svg").size(10.5).flex_none().text_color(t.dim)))
-        .child(div().min_w(0).truncate().text_size(11.4).text_color(t.muted).child(space.name))
-        .when(Boolean(space.machine), (el) => el.child(svg("mods/workspace-chrome/server.svg").size(10.5).flex_none().text_color(t.dim)))
-        .child(div().flex_1())
-        .when(Boolean(timeText), (el) => el.child(div().flex_none().text_size(10.6).text_color(t.dim).child(timeText))))
-      .child(h_flex().gap(6).items_center()
-        .child(div().flex_1().min_w(0).truncate().text_size(12.8).font_medium()
-          .text_color(t.foreground).opacity(on || showBlocked || showDone || status === "working" ? 1 : 0.92)
-          .child(card.title))
-        .when(showBlocked, (el) => el.child(div().h(16).px(5).rounded(4).flex_none().flex().items_center().justify_center()
-          .bg(hexAlpha(t.blocked, "28")).text_color(t.blocked).text_size(9.5).font_semibold().child("Needs you")))
-        .when(showDone, (el) => el.child(div().h(16).px(5).rounded(4).flex_none().flex().items_center().justify_center()
-          .bg(hexAlpha(t.done, "24")).text_color(t.done).text_size(9.5).font_semibold().child("Done"))))
-      .child(h_flex().gap(6).items_center()
-        .child(h_flex().gap(4.5).items_center().min_w(0).flex_1()
-          .child(svg(space.machine ? "mods/workspace-chrome/server.svg" : "mods/workspace-chrome/monitor.svg").size(11).flex_none().text_color(t.dim))
-          .child(div().min_w(0).truncate().text_size(11.2).text_color(t.dim).child(ws)))
-        .when(Boolean(usageText), (el) => el.child(div().flex_none().px(5).py(1).rounded(4).bg(t.surface).text_size(10).text_color(t.muted).child(usageText)))
-        .when(Boolean(helperEl), (el) => el.child(helperEl))
-        .when(status === "working", (el) => el.child(h_flex().gap(3).items_center().flex_none()
-          .child(svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(t.working).spin(900))
-          .when(Boolean(timeText), (x) => x.child(div().text_size(10.6).text_color(t.working).child(timeText)))))
-        .when(showBlocked, (el) => el.child(svg("mods/t3-tools/attention.svg").size(12).flex_none().text_color(t.blocked)))
-        .when(showDone, (el) => el.child(svg("mods/workspace-chrome/circle-check.svg").size(12).flex_none().text_color(t.done)))
-        .child(agentGlyph(program, lead, 14, t, on || status === "working"))));
+    .child(rowContent);
+}
+
+function spaceGroupRow(t, space, group, color, folded, onToggleFold) {
+  const activeInSpace = group.some((c) => c.space.active && c.tab.active);
+  const hasBlocked = group.some((c) => c.status === "blocked" && !c.dismissed);
+  const hasDone = !hasBlocked && group.some((c) => c.status === "done" && !c.dismissed);
+  const hasWorking = !hasBlocked && !hasDone && group.some((c) => c.status === "working");
+  const countColor = hasBlocked ? t.blocked : hasDone ? t.done : hasWorking ? t.working : color;
+  return h_flex().id(`meherdr-space-${space.id}`).h(34).flex_none().px(7).mt(5).gap(8).items_center().rounded(7).cursor_pointer()
+    .when(space.active || activeInSpace, (el) => el.bg(hexAlpha(t.selected, "cc")))
+    .when(!(space.active || activeInSpace), (el) => el.hover((s) => s.bg(t.hover)))
+    .on_click(() => run("space.select", { id: space.id }))
+    .on_mouse_down("right", (e, cx) => rightClickSpace(space, e, cx))
+    .child(h_flex().id(`meherdr-fold-${space.id}`).size(20).flex_none().items_center().justify_center().rounded(4)
+      .cursor_pointer().tooltip(folded ? "Expand space" : "Collapse space")
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); onToggleFold(space.id, cx); })
+      .child(spaceTile(space.name, color, 18)))
+    .child(div().min_w(0).truncate().text_size(12.6).font_medium()
+      .text_color(space.active || activeInSpace ? t.foreground : t.muted)
+      .child(space.name))
+    .child(div().flex_none().text_size(11.2).font_medium().text_color(countColor).child(String(group.length)))
+    .when(Boolean(space.machine), (el) => el.child(svg("mods/workspace-chrome/server.svg").size(10).flex_none().text_color(t.dim)))
+    .child(div().flex_1())
+    .when(hasBlocked, (el) => el.child(div().h(17).px(6).rounded(4).flex_none().flex().items_center().justify_center()
+      .bg(hexAlpha(t.blocked, "28")).text_color(t.blocked).text_size(9.5).font_semibold().child("Needs you")))
+    .when(hasDone && !hasBlocked, (el) => el.child(div().size(6).rounded_full().flex_none().bg(t.done)))
+    .when(hasWorking && !hasBlocked && !hasDone, (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(10.5).flex_none().text_color(t.working).spin(900)));
 }
 
 function groupSwitcher(t, mode) {
@@ -422,12 +497,12 @@ function groupSwitcher(t, mode) {
     .child(div().flex_none().text_size(10.8).font_medium().text_color(t.dim).child("Group"))
     .child(div().flex_1())
     .child(h_flex().gap(1).flex_none()
-      .children(opts.map((o) => h_flex().id(`t3-group-${o.id}`).h(22).px(7).flex_none().items_center().rounded(5)
+      .children(opts.map((o) => h_flex().id(`meherdr-group-${o.id}`).h(22).px(7).flex_none().items_center().rounded(5)
         .text_size(10.8).cursor_pointer()
         .when(o.id === mode, (el) => el.bg(t.selected).text_color(t.foreground).font_medium())
         .when(o.id !== mode, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { setShared("t3.groupBy", o.id); cx.notify(); })
+        .on_click((_e, cx) => { setShared("meherdr.groupBy", o.id); cx.notify(); })
         .child(o.label))));
 }
 
@@ -438,11 +513,12 @@ function sectionHeading(t, text, count, color) {
     .when(count > 0, (el) => el.child(div().opacity(0.75).child(String(count))));
 }
 
-export default class T3Side extends View {
+export default class MeherdrSide extends View {
   init(_props, cx) {
     this.part = props()?.part ?? "top";
     this.titles = null;
     this.loadingTitles = false;
+    this.folded = new Set();
     if (checking()) return;
     if (this.part === "list") {
       this.refreshTitles(cx);
@@ -463,7 +539,7 @@ export default class T3Side extends View {
     cx.spawn(async () => {
       try {
         const py = await pythonCommand();
-        await exec(py.cmd, [...py.prefix, appHome() + "/mods/t3-tools/usage_scan.py"], { timeout: 45000 });
+        await exec(py.cmd, [...py.prefix, appHome() + "/mods/meherdr-tools/usage_scan.py"], { timeout: 45000 });
       } catch {
       } finally {
         this.scanningUsage = false;
@@ -485,7 +561,7 @@ export default class T3Side extends View {
             if (nextKey !== this.titlesKey) {
               this.titlesKey = nextKey;
               this.titles = parsed;
-              setShared("t3.titles", parsed);
+              setShared("meherdr.titles", parsed);
               cx.notify();
             }
           }
@@ -516,16 +592,16 @@ export default class T3Side extends View {
     return v_flex().size_full().bg(t.chrome)
       .on_size_change(({ width }) => {
         const logical = Math.round(width / (settings().zoom || 1));
-        if (logical > 0 && logical !== shared("t3.sideW")) setShared("t3.sideW", logical);
+        if (logical > 0 && logical !== shared("meherdr.sideW")) setShared("meherdr.sideW", logical);
       })
       .child(h_flex().h(42).items_center().gap(8).pl(lightsPad).pr(10).border_b(1).border_color(t.border)
         .child(image("frame/welcome/herdr.png").size(18).rounded(4).flex_none())
         .child(div().text_size(13.2).font_semibold().text_color(t.foreground).child("Meherdr"))
         .child(div().flex_1())
-        .child(iconButton("t3-sidebar-new", "mods/workspace-chrome/plus.svg", "New space", () => run("space.new")))
-        .child(iconButton("t3-sidebar-full", shared("t3.sideFull") ? "mods/pane/unzoom.svg" : "mods/pane/zoom.svg", shared("t3.sideFull") ? "Restore sidebar size" : "Expand sidebar to full width", () => toggleSideFull()))
-        .child(iconButton("t3-sidebar-hide", "mods/workspace-chrome/sidebar.svg", "Hide sidebar", () => hideSidebar())))
-      .child(h_flex().id("t3-search").h(30).mx(8).mt(7).mb(5).flex_none().items_center().px(9).gap(8).rounded(6)
+        .child(iconButton("meherdr-sidebar-new", "mods/workspace-chrome/plus.svg", "New space", () => run("space.new")))
+        .child(iconButton("meherdr-sidebar-full", shared("meherdr.sideFull") ? "mods/pane/unzoom.svg" : "mods/pane/zoom.svg", shared("meherdr.sideFull") ? "Restore sidebar size" : "Expand sidebar to full width", () => toggleSideFull()))
+        .child(iconButton("meherdr-sidebar-hide", "mods/workspace-chrome/sidebar.svg", "Hide sidebar", () => hideSidebar())))
+      .child(h_flex().id("meherdr-search").h(30).mx(8).mt(7).mb(5).flex_none().items_center().px(9).gap(8).rounded(6)
         .bg(t.surface).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => run("app.palette"))
         .child(svg("mods/workspace-chrome/search.svg").size(13.5).flex_none())
@@ -595,9 +671,14 @@ export default class T3Side extends View {
     const mode = groupMode();
     const out = [];
     const orderedAgents = [];
-    const pushCard = (c) => {
-      out.push(threadCard(t, c));
+    const pushCard = (c, opts) => {
+      out.push(threadCard(t, c, opts));
       if (c.agent) orderedAgents.push(c.agent.address);
+    };
+    const toggleFold = (spaceId, cx) => {
+      if (this.folded.has(spaceId)) this.folded.delete(spaceId);
+      else this.folded.add(spaceId);
+      cx.notify();
     };
 
     if (cards.length) {
@@ -611,12 +692,12 @@ export default class T3Side extends View {
         const order = [...byMachine.keys()].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
         for (const key of order) {
           const group = sortCards(byMachine.get(key));
-          out.push(h_flex().h(26).flex_none().px(8).mt(2).gap(6).items_center()
+          out.push(h_flex().h(26).flex_none().px(8).mt(4).gap(6).items_center()
             .text_size(11).font_semibold().text_color(t.muted)
             .child(svg(key ? "mods/workspace-chrome/server.svg" : "mods/workspace-chrome/monitor.svg").size(12).flex_none().text_color(t.dim))
             .child(div().min_w(0).truncate().child(key || "This computer"))
-            .child(div().opacity(0.75).child(String(group.length))));
-          for (const c of group) pushCard(c);
+            .child(div().opacity(0.7).child(String(group.length))));
+          for (const c of group) pushCard(c, { showSpace: true });
         }
       } else if (mode === "status") {
         const blocked = sortCards(cards.filter((c) => c.status === "blocked" && !c.dismissed));
@@ -624,58 +705,34 @@ export default class T3Side extends View {
         const working = sortCards(cards.filter((c) => c.status === "working"));
         const idle = sortCards(cards.filter((c) => c.status === "idle" || ((c.status === "blocked" || c.status === "done") && c.dismissed)));
         const shell = sortCards(cards.filter((c) => !c.status));
-        if (blocked.length) { out.push(sectionHeading(t, "Needs you", blocked.length, t.blocked)); for (const c of blocked) pushCard(c); }
-        if (done.length) { out.push(sectionHeading(t, "Done — check", done.length, t.done)); for (const c of done) pushCard(c); }
-        if (working.length) { out.push(sectionHeading(t, "Working", working.length, t.working)); for (const c of working) pushCard(c); }
-        if (idle.length) { out.push(sectionHeading(t, "Idle", idle.length, t.muted)); for (const c of idle) pushCard(c); }
-        if (shell.length) { out.push(sectionHeading(t, "Terminals", shell.length, t.muted)); for (const c of shell) pushCard(c); }
+        if (blocked.length) { out.push(sectionHeading(t, "Needs you", blocked.length, t.blocked)); for (const c of blocked) pushCard(c, { showSpace: true }); }
+        if (done.length) { out.push(sectionHeading(t, "Done — check", done.length, t.done)); for (const c of done) pushCard(c, { showSpace: true }); }
+        if (working.length) { out.push(sectionHeading(t, "Working", working.length, t.working)); for (const c of working) pushCard(c, { showSpace: true }); }
+        if (idle.length) { out.push(sectionHeading(t, "Idle", idle.length, t.muted)); for (const c of idle) pushCard(c, { showSpace: true }); }
+        if (shell.length) { out.push(sectionHeading(t, "Terminals", shell.length, t.muted)); for (const c of shell) pushCard(c, { showSpace: true }); }
       } else {
-        const needs = sortCards(cards.filter((c) => (c.status === "blocked" || c.status === "done") && !c.dismissed));
-        const needIds = new Set(needs.map((c) => c.tab.id));
-        const working = sortCards(cards.filter((c) => c.status === "working" && !needIds.has(c.tab.id)));
-        const workIds = new Set(working.map((c) => c.tab.id));
-        const rest = cards.filter((c) => !needIds.has(c.tab.id) && !workIds.has(c.tab.id));
-
-        if (needs.length) {
-          out.push(sectionHeading(t, needs.every((c) => c.status === "done") ? "Done — check" : "Needs you", needs.length, needs.some((c) => c.status === "blocked") ? t.blocked : t.done));
-          for (const c of needs) pushCard(c);
+        // Keep every tab nested under its own project/space as sub-rows.
+        const bySpace = new Map();
+        for (const c of cards) {
+          if (!bySpace.has(c.space.id)) bySpace.set(c.space.id, []);
+          bySpace.get(c.space.id).push(c);
         }
-        if (working.length) {
-          out.push(sectionHeading(t, "Working", working.length, t.working));
-          for (const c of working) pushCard(c);
-        }
-        if (rest.length) {
-          const pinnedRest = sortCards(rest.filter((c) => c.pinned));
-          const unpinnedRest = rest.filter((c) => !c.pinned);
-          if (pinnedRest.length) {
-            out.push(sectionHeading(t, "Pinned", pinnedRest.length, t.muted));
-            for (const c of pinnedRest) pushCard(c);
-          }
-          if (unpinnedRest.length) {
-            const bySpace = new Map();
-            for (const c of unpinnedRest) {
-              if (!bySpace.has(c.space.id)) bySpace.set(c.space.id, []);
-              bySpace.get(c.space.id).push(c);
-            }
-            for (const group of bySpace.values()) {
-              const first = group[0];
-              out.push(h_flex().id(`t3-space-${first.space.id}`).h(24).flex_none().px(8).mt(3).gap(6).items_center().rounded(5).cursor_pointer()
-                .hover((s) => s.bg(t.hover)).on_click(() => run("space.select", { id: first.space.id }))
-                .on_mouse_down("right", (e, cx) => rightClickSpace(first.space, e, cx))
-                .child(div().size(5).rounded(3).flex_none().bg(first.color))
-                .child(div().min_w(0).truncate().text_size(11).font_medium().text_color(t.muted).child(first.space.name))
-                .when(Boolean(first.space.machine), (el) => el.child(svg("mods/workspace-chrome/server.svg").size(10).flex_none().text_color(t.dim)))
-                .child(div().flex_1())
-                .when(Boolean(first.space.branch), (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(first.space.branch))));
-              for (const c of sortCards(group)) pushCard(c);
-            }
+        for (const group of bySpace.values()) {
+          const first = group[0];
+          const sorted = sortCards(group);
+          const isFolded = this.folded.has(first.space.id);
+          out.push(spaceGroupRow(t, first.space, sorted, first.color, isFolded, toggleFold));
+          if (!isFolded) {
+            sorted.forEach((c, idx) => pushCard(c, { tree: true, isLast: idx === sorted.length - 1 }));
+          } else {
+            for (const c of sorted) if (c.agent) orderedAgents.push(c.agent.address);
           }
         }
       }
     } else {
       out.push(div().px(12).py(10).text_size(12).line_height("18px").text_color(t.dim)
         .child("No conversations yet. Start a space or a new tab to see it here."));
-      out.push(h_flex().id("t3-new-space-empty").h(30).mx(4).mt(2).px(10).flex_none().gap(7).items_center().rounded(6)
+      out.push(h_flex().id("meherdr-new-space-empty").h(30).mx(4).mt(2).px(10).flex_none().gap(7).items_center().rounded(6)
         .bg(t.surface).text_color(t.foreground).text_size(12.5).cursor_pointer().hover((s) => s.bg(t.selected))
         .on_click(() => run("space.new"))
         .child(svg("mods/workspace-chrome/plus.svg").size(14).flex_none())
@@ -686,7 +743,7 @@ export default class T3Side extends View {
 
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
       .when(cards.length > 0, (el) => el.child(groupSwitcher(t, mode)))
-      .child(v_flex().id("t3-thread-list").flex_1().min_h(0).px(6).pb(10).gap(2)
+      .child(v_flex().id("meherdr-thread-list").flex_1().min_h(0).px(6).pb(10).gap(2)
         .overflow_y_scrollbar().mode("hover").children(out));
   }
 
@@ -701,11 +758,11 @@ export default class T3Side extends View {
       hasUpdate = Boolean(u?.app?.ready || (u?.app?.available && !(u.mode === "auto" && u.app.downloading)));
     } catch {}
     return h_flex().size_full().px(10).items_center().justify_between().bg(t.chrome).border_t(1).border_color(t.border)
-      .child(h_flex().id("t3-machines").h(26).min_w(0).px(6).gap(7).items_center().rounded(5).text_size(11.8)
+      .child(h_flex().id("meherdr-machines").h(26).min_w(0).px(6).gap(7).items_center().rounded(5).text_size(11.8)
         .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(openMachines)
         .child(svg(machine ? "mods/workspace-chrome/server.svg" : "mods/workspace-chrome/monitor.svg").size(13.5).flex_none())
         .child(div().min_w(0).truncate().child(labelText)))
-      .child(h_flex().id("t3-settings").relative().size(26).flex_none().items_center().justify_center().rounded(5)
+      .child(h_flex().id("meherdr-settings").relative().size(26).flex_none().items_center().justify_center().rounded(5)
         .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip("Settings")
         .on_click(() => run("app.settings"))
         .when(hasUpdate, (el) => el.child(div().absolute().top(4).right(4).size(5).rounded_full().bg(t.accent)))

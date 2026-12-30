@@ -1,4 +1,4 @@
-"""Local, cross-platform usage scan for Meherdr (no T3 Code dependency).
+"""Local, cross-platform usage scan for Meherdr (standalone).
 
 Reads directly from local harness stores:
 - OpenCode SQLite DB (tokens, cost, models, daily series)

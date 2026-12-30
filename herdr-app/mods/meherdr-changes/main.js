@@ -125,7 +125,7 @@ function fileId(repoPath, filePath) {
   return `${repoPath}::${filePath}`;
 }
 
-export default class T3Changes extends View {
+export default class MeherdrChanges extends View {
   init(_props, cx) {
     this.repos = [];
     this.collapsed = new Map(); // repoPath -> bool (default: clean collapsed, dirty expanded)
@@ -451,10 +451,10 @@ export default class T3Changes extends View {
   selectRepo(repoPath, cx) {
     this.selectedRepoPath = repoPath;
     if (this.scanRoot && repoPath) {
-      const prev = shared("t3.selectedRepo");
+      const prev = shared("meherdr.selectedRepo");
       const next = (prev && typeof prev === "object" && !Array.isArray(prev)) ? { ...prev } : {};
       next[this.scanRoot] = repoPath;
-      setShared("t3.selectedRepo", next);
+      setShared("meherdr.selectedRepo", next);
     }
     if (repoPath) {
       this.collapsed.set(repoPath, false);
@@ -599,7 +599,7 @@ export default class T3Changes extends View {
     const multi = this.repos.length > 1;
     const dirtyCount = this.repos.filter((r) => r.files.length > 0).length;
 
-    return v_flex().id("t3-changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+    return v_flex().id("meherdr-changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .when(!bare, (el) => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .track_focus(this.handle)
       .on_key_down((e, cx) => {
@@ -612,19 +612,19 @@ export default class T3Changes extends View {
         .child(div().flex_1())
         .when(totalAdd > 0, (el) => el.child(div().text_size(11).text_color(t.ansi2).child(`+${totalAdd}`)))
         .when(totalDel > 0, (el) => el.child(div().text_size(11).text_color(t.ansi1).child(`−${totalDel}`)))
-        .when(multi && !this.selectedRepoPath, (el) => el.child(div().id("t3-chg-filter").h(22).px(6).flex_none().flex().items_center().rounded(5)
+        .when(multi && !this.selectedRepoPath, (el) => el.child(div().id("meherdr-chg-filter").h(22).px(6).flex_none().flex().items_center().rounded(5)
           .bg(this.onlyDirty ? t.selected : t.raised).text_size(10.5).text_color(this.onlyDirty ? t.foreground : t.muted)
           .cursor_pointer().hover((s) => s.bg(t.selected)).tooltip("Toggle showing clean repos")
           .on_click((_e, cx) => { this.onlyDirty = !this.onlyDirty; cx.notify(); })
           .child(this.onlyDirty ? "Dirty" : "All")))
-        .child(div().id("t3-chg-refresh").size(24).flex_none().flex().items_center().justify_center().rounded(6)
+        .child(div().id("meherdr-chg-refresh").size(24).flex_none().flex().items_center().justify_center().rounded(6)
           .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip("Refresh all repos")
           .on_click((_e, cx) => this.refresh(cx, true))
           .child(this.loading
             ? svg("mods/workspace-chrome/spinner.svg").size(13).spin(900)
-            : svg("mods/t3-tools/refresh.svg").size(13))))
-      .when(multi, (el) => el.child(h_flex().id("t3-chg-repo-bar").flex_none().w_full().px(10).py(6).gap(4).items_center().flex_wrap().border_b(1).border_color(t.border)
-        .child(h_flex().id("t3-chg-repo-all").h(22).px(7).flex_none().items_center().rounded(5).cursor_pointer().text_size(11)
+            : svg("mods/meherdr-tools/refresh.svg").size(13))))
+      .when(multi, (el) => el.child(h_flex().id("meherdr-chg-repo-bar").flex_none().w_full().px(10).py(6).gap(4).items_center().flex_wrap().border_b(1).border_color(t.border)
+        .child(h_flex().id("meherdr-chg-repo-all").h(22).px(7).flex_none().items_center().rounded(5).cursor_pointer().text_size(11)
           .when(!this.selectedRepoPath, (x) => x.bg(t.selected).text_color(t.foreground).font_medium())
           .when(Boolean(this.selectedRepoPath), (x) => x.bg(t.raised).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
           .on_click((_e, cx) => this.selectRepo(null, cx))
@@ -632,7 +632,7 @@ export default class T3Changes extends View {
         .children(this.repos.map((r) => {
           const on = this.selectedRepoPath === r.path;
           const cnt = r.totalFiles ?? r.files.length;
-          return h_flex().id(`t3-chg-repo-${r.path}`).h(22).px(7).flex_none().gap(4).items_center().rounded(5).cursor_pointer().text_size(11)
+          return h_flex().id(`meherdr-chg-repo-${r.path}`).h(22).px(7).flex_none().gap(4).items_center().rounded(5).cursor_pointer().text_size(11)
             .when(on, (x) => x.bg(t.selected).text_color(t.foreground).font_medium())
             .when(!on, (x) => x.bg(t.raised).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
             .on_click((_e, cx) => this.selectRepo(r.path, cx))
@@ -640,25 +640,25 @@ export default class T3Changes extends View {
             .when(cnt > 0, (x) => x.child(div().text_size(9.8).text_color(on ? t.accent : t.dim).child(String(cnt))));
         }))))
       .child(div().flex_1().min_h(80).max_h(260).relative().border_b(1).border_color(t.border)
-        .child(v_flex().id("t3-changes-list").absolute().inset_0().overflow_y_scroll().p(6).gap(2).children(items))
-        .child(Scrollbar.vertical("t3-changes-list").absolute().inset_0()))
+        .child(v_flex().id("meherdr-changes-list").absolute().inset_0().overflow_y_scroll().p(6).gap(2).children(items))
+        .child(Scrollbar.vertical("meherdr-changes-list").absolute().inset_0()))
       .when(Boolean(this.openRepo && this.openFile), (el) => el.child(h_flex().h(26).flex_none().px(10).gap(6).items_center().bg(t.raised).border_b(1).border_color(t.border)
         .when(multi, (x) => x.child(div().px(5).py(1).rounded(4).bg(t.selected).text_size(10).font_medium().text_color(t.foreground).child(repoLabel(this.openRepo))))
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(this.openFile.path))))
       .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
-        .child(div().id("t3-changes-diff-x").size_full().overflow_x_scrollbar()
+        .child(div().id("meherdr-changes-diff-x").size_full().overflow_x_scrollbar()
           .child(div().w_full().min_w(Math.max(300, this.longest * charWidth(size) + this.gutter(size) + 20)).h_full()
-            .child(v_virtual_list("t3-changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
+            .child(v_virtual_list("meherdr-changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
               (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size))).size_full())))
-        .child(Scrollbar.vertical("t3-changes-diff").viewport_from_layout().absolute().inset_0())
+        .child(Scrollbar.vertical("meherdr-changes-diff").viewport_from_layout().absolute().inset_0())
         .when(!this.openFile && totalFiles > 0, (e) => e.child(div().absolute().top(8).px(12).text_size(11).text_color(t.dim).child("Select a file to view its diff"))))
       .when(Boolean(this.note), (e) => e.child(div().px(10).py(6).text_size(11).text_color(t.ansi1).child(this.note)))
       .child(h_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border)
-        .child(div().id("t3-commit-msg").flex_1().min_w(0).h(32).px(10).flex().items_center().rounded(8)
+        .child(div().id("meherdr-commit-msg").flex_1().min_w(0).h(32).px(10).flex().items_center().rounded(8)
           .border_1().border_color(this.typing ? t.accent : t.border).cursor_text()
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .child(Input.new(this.input).h_full().text_size(12).text_color(t.foreground)))
-        .child(div().id("t3-commit-btn").h(32).px(12).flex_none().flex().items_center().rounded(8)
+        .child(div().id("meherdr-commit-btn").h(32).px(12).flex_none().flex().items_center().rounded(8)
           .bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim)
           .text_size(11.5).font_medium().when(enabled, (e) => e.cursor_pointer())
           .tooltip(target ? `Stage all and commit in ${repoLabel(target)}` : "No changed repo")

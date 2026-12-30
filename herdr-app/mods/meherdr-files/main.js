@@ -257,7 +257,7 @@ export default class Files extends View {
   }
 
   menu(target) {
-    openOverlay({ mod: "t3-files-menu", kind: "popup", width: 220, props: { root: this.root, on: this.on, ...target } });
+    openOverlay({ mod: "meherdr-files-menu", kind: "popup", width: 220, props: { root: this.root, on: this.on, ...target } });
   }
 
   abs(p) { return under(this.root, p); }

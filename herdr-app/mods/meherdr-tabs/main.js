@@ -9,13 +9,13 @@ import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarM
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 
 const PANELS = [
-  { id: "inbox", label: "Inbox", icon: "mods/t3-tools/inbox.svg" },
+  { id: "inbox", label: "Inbox", icon: "mods/meherdr-tools/inbox.svg" },
   { id: "changes", label: "Changes", icon: "mods/changes/changes.svg" },
-  { id: "pr", label: "Pull Request", icon: "mods/t3-tools/pr.svg" },
-  { id: "issues", label: "Issues", icon: "mods/t3-tools/issue.svg" },
+  { id: "pr", label: "Pull Request", icon: "mods/meherdr-tools/pr.svg" },
+  { id: "issues", label: "Issues", icon: "mods/meherdr-tools/issue.svg" },
   { id: "files", label: "Files", icon: "mods/files/file.svg" },
   { id: "docs", label: "Docs", icon: "mods/markdown-reader/book.svg" },
-  { id: "usage", label: "Usage", icon: "mods/t3-tools/usage.svg" },
+  { id: "usage", label: "Usage", icon: "mods/meherdr-tools/usage.svg" },
 ];
 const PANEL_IDS = PANELS.map((p) => p.id);
 
@@ -28,7 +28,7 @@ function label(tab, lead, space) {
     const generic = new Set(["agy", "antigravity", "opencode", "codex", "claude", "claude-code", "cursor", "copilot", "grok", "omp", "pi"]);
     const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && !generic.has(live.toLowerCase());
     if (telling) return live;
-    const titles = shared("t3.titles");
+    const titles = shared("meherdr.titles");
     const cwd = lead.cwd || space?.folder;
     if (titles && typeof titles === "object" && !space?.machine && cwd) {
       const resolved = lead.program.key === "antigravity" ? titles.agy?.[cwd]
@@ -114,19 +114,19 @@ export default class Tabs extends View {
 
   toggleFull(panel) {
     if (!panel) return;
-    if (shared("t3.full")) {
-      setShared("t3.full", false);
+    if (shared("meherdr.full")) {
+      setShared("meherdr.full", false);
       const zoom = settings().zoom || 1;
-      const workW = this.rowWidth ? Math.round(this.rowWidth / zoom) : Number(shared("t3.workW")) || 1200;
-      const saved = Number(shared("t3.panelPx")) || 440;
+      const workW = this.rowWidth ? Math.round(this.rowWidth / zoom) : Number(shared("meherdr.workW")) || 1200;
+      const saved = Number(shared("meherdr.panelPx")) || 440;
       const clamped = workW > 0 ? Math.min(saved, Math.max(300, workW - 280)) : saved;
       run("layout.show", { id: "main" });
       run("layout.resize", { id: "panel", px: clamped });
     } else {
-      if (panel.size?.px && panel.size.px < 1000) setShared("t3.panelPx", panel.size.px);
-      setShared("t3.full", true);
+      if (panel.size?.px && panel.size.px < 1000) setShared("meherdr.panelPx", panel.size.px);
+      setShared("meherdr.full", true);
       const zoom = settings().zoom || 1;
-      const workW = this.rowWidth ? Math.round(this.rowWidth / zoom) : Number(shared("t3.workW")) || 1200;
+      const workW = this.rowWidth ? Math.round(this.rowWidth / zoom) : Number(shared("meherdr.workW")) || 1200;
       run("layout.show", { id: "panel" });
       run("layout.hide", { id: "main" });
       run("layout.resize", { id: "panel", px: Math.max(300, workW) });
@@ -140,7 +140,7 @@ export default class Tabs extends View {
       run("layout.hide", { id: "panel" });
       return;
     }
-    setShared("t3.panel", id);
+    setShared("meherdr.panel", id);
     run("layout.select", { stack: "panel-body", child: id });
     if (!isOpen) run("layout.show", { id: "panel" });
   }
@@ -264,7 +264,7 @@ export default class Tabs extends View {
     const more = (side, hidden) => h_flex().id(`more-${side}`).h(24).px(7).flex_none().items_center().rounded(5).text_size(11).font_medium()
       .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
       .accessibility_label(`${hidden.length} more tabs`).tooltip(`${hidden.length} more`)
-      .on_mouse_down("left", stop).on_click(() => openOverlay({ mod: "t3-tabs", kind: "popup", width: 220,
+      .on_mouse_down("left", stop).on_click(() => openOverlay({ mod: "meherdr-tabs", kind: "popup", width: 220,
         height: Math.min(310, hidden.length * 31 + 10), props: { hidden } }))
       .child(side === "left" ? `‹ ${hidden.length}` : `${hidden.length} ›`);
     const rect = PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build();
@@ -274,14 +274,14 @@ export default class Tabs extends View {
     const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
     const currentPanel = PANEL_IDS.includes(body?.active) ? body.active : null;
     const panelOpen = Boolean(panel && !panel.hidden);
-    const activeTool = panelOpen ? (currentPanel ?? (PANEL_IDS.includes(shared("t3.panel")) ? shared("t3.panel") : "inbox")) : null;
+    const activeTool = panelOpen ? (currentPanel ?? (PANEL_IDS.includes(shared("meherdr.panel")) ? shared("meherdr.panel") : "inbox")) : null;
 
-    const dis = shared("t3.dismissed");
+    const dis = shared("meherdr.dismissed");
     const disMap = dis && typeof dis === "object" && !Array.isArray(dis) ? dis : {};
     const needCount = agents().filter((a) => (a.status === "blocked" || a.status === "done") && disMap[a.address] !== `${a.status}:${a.since ?? ""}`).length;
-    const rawAlerts = shared("t3.usageAlerts");
+    const rawAlerts = shared("meherdr.usageAlerts");
     const usageAlerts = Array.isArray(rawAlerts) ? rawAlerts.filter((a) => a && Number(a.pct) >= 90) : [];
-    const rawAlert = shared("t3.usageAlert");
+    const rawAlert = shared("meherdr.usageAlert");
     const usageAlert = usageAlerts.length
       ? [...usageAlerts].sort((a, b) => Number(b.pct) - Number(a.pct))[0]
       : (rawAlert && typeof rawAlert === "object" && Number(rawAlert.pct) >= 90 ? rawAlert : null);
@@ -317,12 +317,12 @@ export default class Tabs extends View {
           }).concat([
             ...(compact ? [] : [
               h_flex().id("topbar-full").h(26).w(26).flex_none().items_center().justify_center().rounded(5).cursor_pointer().ml(4)
-                .text_color(shared("t3.full") ? t.accent : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-                .accessibility_label(shared("t3.full") ? "Restore right sidebar size" : "Expand right sidebar to full width")
-                .tooltip(shared("t3.full") ? "Restore right sidebar size" : "Expand right sidebar to full width")
+                .text_color(shared("meherdr.full") ? t.accent : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+                .accessibility_label(shared("meherdr.full") ? "Restore right sidebar size" : "Expand right sidebar to full width")
+                .tooltip(shared("meherdr.full") ? "Restore right sidebar size" : "Expand right sidebar to full width")
                 .on_mouse_down("left", stop)
                 .on_click((_e, cx) => { this.toggleFull(panel); cx.notify(); })
-                .child(svg(shared("t3.full") ? "mods/pane/unzoom.svg" : "mods/pane/zoom.svg").size(14.5).text_color(shared("t3.full") ? t.accent : t.muted)),
+                .child(svg(shared("meherdr.full") ? "mods/pane/unzoom.svg" : "mods/pane/zoom.svg").size(14.5).text_color(shared("meherdr.full") ? t.accent : t.muted)),
             ]),
             h_flex().id("topbar-panel-toggle").h(26).w(26).flex_none().items_center().justify_center().rounded(5).cursor_pointer()
               .text_color(panel.hidden ? t.muted : t.foreground).hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -333,10 +333,10 @@ export default class Tabs extends View {
                 if (panel.hidden) {
                   run("layout.show", { id: "panel" });
                 } else {
-                  if (shared("t3.full")) {
-                    setShared("t3.full", false);
+                  if (shared("meherdr.full")) {
+                    setShared("meherdr.full", false);
                     run("layout.show", { id: "main" });
-                    run("layout.resize", { id: "panel", px: Number(shared("t3.panelPx")) || 440 });
+                    run("layout.resize", { id: "panel", px: Number(shared("meherdr.panelPx")) || 440 });
                   }
                   run("layout.hide", { id: "panel" });
                 }
@@ -351,7 +351,7 @@ export default class Tabs extends View {
       .on_size_change(({ width }, cx) => {
         if (width === this.rowWidth) return;
         this.rowWidth = width;
-        if (width > 0) setShared("t3.workW", Math.round(width / (settings().zoom || 1)));
+        if (width > 0) setShared("meherdr.workW", Math.round(width / (settings().zoom || 1)));
         cx.notify();
       })
       .on_window_mouse_move((e) => { if (e.pressed_button !== "left") this.pressed = null; })

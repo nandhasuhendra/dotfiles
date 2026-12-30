@@ -1,17 +1,17 @@
-// Shared helpers for the T3-style right panel views (Inbox, PR, Issues, Usage).
+// Shared helpers for the Meherdr right panel views (Inbox, PR, Issues, Usage).
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { spaces, panes, focused, agents, shared, setShared, run, layout, home, window, exec } from "herdr";
 
 export const PANEL_IDS = ["inbox", "changes", "pr", "issues", "files", "docs", "usage"];
 export const PANEL_TABS = [
-  { id: "inbox", label: "Inbox", icon: "mods/t3-tools/inbox.svg" },
+  { id: "inbox", label: "Inbox", icon: "mods/meherdr-tools/inbox.svg" },
   { id: "changes", label: "Changes", icon: "mods/changes/changes.svg" },
-  { id: "pr", label: "Pull Request", icon: "mods/t3-tools/pr.svg" },
-  { id: "issues", label: "Issues", icon: "mods/t3-tools/issue.svg" },
+  { id: "pr", label: "Pull Request", icon: "mods/meherdr-tools/pr.svg" },
+  { id: "issues", label: "Issues", icon: "mods/meherdr-tools/issue.svg" },
   { id: "files", label: "Files", icon: "mods/files/file.svg" },
   { id: "docs", label: "Docs", icon: "mods/markdown-reader/book.svg" },
-  { id: "usage", label: "Usage", icon: "mods/t3-tools/usage.svg" },
+  { id: "usage", label: "Usage", icon: "mods/meherdr-tools/usage.svg" },
 ];
 
 const PALETTE = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
@@ -55,7 +55,7 @@ export function panelInfo() {
   const panel = findNode(root, "panel");
   const body = findNode(root, "panel-body");
   const open = Boolean(panel && !panel.hidden) && Boolean(body && !body.hidden);
-  const stored = shared("t3.panel");
+  const stored = shared("meherdr.panel");
   const current = body?.active;
   const active = open ? ([current, stored].find((x) => PANEL_IDS.includes(x)) ?? "inbox") : null;
   const last = [stored, current].find((x) => PANEL_IDS.includes(x)) ?? "inbox";
@@ -64,7 +64,7 @@ export function panelInfo() {
 
 export function openPanel(id) {
   if (!PANEL_IDS.includes(id)) return;
-  setShared("t3.panel", id);
+  setShared("meherdr.panel", id);
   run("layout.select", { stack: "panel-body", child: id });
   run("layout.show", { id: "panel" });
 }
@@ -88,7 +88,7 @@ export const contextKey = (loc = location()) => `${loc.on ?? ""}|${loc.cwd ?? ""
 export const tokenOf = (a) => `${a?.status ?? ""}:${a?.since ?? ""}`;
 
 export function dismissedMap() {
-  const value = shared("t3.dismissed");
+  const value = shared("meherdr.dismissed");
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 export function isDismissed(agent, map = dismissedMap()) {
@@ -97,7 +97,7 @@ export function isDismissed(agent, map = dismissedMap()) {
 export function dismissAgent(agent) {
   if (!agent) return;
   const map = { ...dismissedMap(), [agent.address]: tokenOf(agent) };
-  setShared("t3.dismissed", map);
+  setShared("meherdr.dismissed", map);
 }
 export function dismissAgents(list) {
   const map = { ...dismissedMap() };
@@ -107,10 +107,10 @@ export function dismissAgents(list) {
     const token = tokenOf(a);
     if (map[a.address] !== token) { map[a.address] = token; changed = true; }
   }
-  if (changed) setShared("t3.dismissed", map);
+  if (changed) setShared("meherdr.dismissed", map);
 }
 export function activityLog() {
-  const value = shared("t3.activity");
+  const value = shared("meherdr.activity");
   return Array.isArray(value) ? value.filter((e) => e && typeof e === "object") : [];
 }
 
@@ -127,7 +127,7 @@ export function conversationLabel(tab, lead, space) {
     const generic = new Set(["agy", "antigravity", "opencode", "codex", "claude", "claude-code", "cursor", "copilot", "grok", "omp", "pi"]);
     const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && !generic.has(live.toLowerCase());
     if (telling) return live;
-    const titles = shared("t3.titles");
+    const titles = shared("meherdr.titles");
     const cwd = lead.cwd || space?.folder;
     if (titles && typeof titles === "object" && !space?.machine && cwd) {
       const resolved = lead.program.key === "antigravity" ? titles.agy?.[cwd]
@@ -310,7 +310,7 @@ export function stateBox(t, opts) {
   const tone = opts.tone === "error" ? t.blocked : opts.tone === "done" ? t.done : t.muted;
   let box = v_flex().w_full().items_center().px(20).pt(opts.top ?? 36).pb(20).gap(8)
     .child(h_flex().size(38).flex_none().rounded(11).bg(t.raised).items_center().justify_center()
-      .child(svg(opts.icon ?? "mods/t3-tools/attention.svg").size(19).flex_none().text_color(tone)))
+      .child(svg(opts.icon ?? "mods/meherdr-tools/attention.svg").size(19).flex_none().text_color(tone)))
     .child(div().text_size(13).font_semibold().text_color(t.foreground).text_center().child(opts.title));
   if (opts.body) {
     box = box.child(div().max_w(310).text_size(12).line_height("18px").text_color(t.muted).text_center().child(opts.body));
@@ -319,7 +319,7 @@ export function stateBox(t, opts) {
     box = box.child(div().max_w(320).text_size(11).line_height("16px").text_color(t.dim).text_center().child(opts.note));
   }
   if (opts.action) {
-    box = box.mt(4).child(button(t, opts.id ?? "t3-state-action", opts.action, opts.onAction, { kind: opts.primary ? "primary" : undefined }));
+    box = box.mt(4).child(button(t, opts.id ?? "meherdr-state-action", opts.action, opts.onAction, { kind: opts.primary ? "primary" : undefined }));
   }
   return box;
 }

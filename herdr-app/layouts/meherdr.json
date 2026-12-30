@@ -23,20 +23,20 @@
           "type": "block",
           "size": { "px": 84 },
           "window_drag": true,
-          "content": { "mod": "t3-side", "props": { "part": "top" } }
+          "content": { "mod": "meherdr-side", "props": { "part": "top" } }
         },
         {
           "id": "sidebar-list",
           "type": "block",
           "size": { "weight": 1 },
           "min": 120,
-          "content": { "mod": "t3-side", "props": { "part": "list" } }
+          "content": { "mod": "meherdr-side", "props": { "part": "list" } }
         },
         {
           "id": "sidebar-footer",
           "type": "block",
           "size": { "px": 36 },
-          "content": { "mod": "t3-side", "props": { "part": "foot" } }
+          "content": { "mod": "meherdr-side", "props": { "part": "foot" } }
         }
       ]
     },
@@ -52,7 +52,7 @@
           "size": { "px": 42 },
           "window_drag": true,
           "background": "chrome",
-          "content": { "mod": "t3-tabs" }
+          "content": { "mod": "meherdr-tabs" }
         },
         {
           "id": "sheet",
@@ -99,22 +99,22 @@
                     {
                       "id": "inbox",
                       "type": "block",
-                      "content": { "mod": "t3-tools", "props": { "part": "inbox" } }
+                      "content": { "mod": "meherdr-tools", "props": { "part": "inbox" } }
                     },
                     {
                       "id": "pr",
                       "type": "block",
-                      "content": { "mod": "t3-tools", "props": { "part": "pr" } }
+                      "content": { "mod": "meherdr-tools", "props": { "part": "pr" } }
                     },
                     {
                       "id": "issues",
                       "type": "block",
-                      "content": { "mod": "t3-tools", "props": { "part": "issues" } }
+                      "content": { "mod": "meherdr-tools", "props": { "part": "issues" } }
                     },
                     {
                       "id": "usage",
                       "type": "block",
-                      "content": { "mod": "t3-tools", "props": { "part": "usage" } }
+                      "content": { "mod": "meherdr-tools", "props": { "part": "usage" } }
                     },
                     {
                       "id": "docs",
@@ -124,12 +124,12 @@
                     {
                       "id": "files",
                       "type": "block",
-                      "content": { "mod": "t3-files", "props": { "bare": true } }
+                      "content": { "mod": "meherdr-files", "props": { "bare": true } }
                     },
                     {
                       "id": "changes",
                       "type": "block",
-                      "content": { "mod": "t3-changes", "props": { "bare": true } }
+                      "content": { "mod": "meherdr-changes", "props": { "bare": true } }
                     }
                   ]
                 }

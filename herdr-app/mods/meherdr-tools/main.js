@@ -1,4 +1,4 @@
-// T3 Code-style right panel for Herdr: a tab strip plus Inbox (agent attention),
+// Meherdr right panel for Herdr: a tab strip plus Inbox (agent attention),
 // Pull requests and Issues (GitHub CLI), and Usage (OpenCode session stats + rg search).
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
@@ -93,7 +93,7 @@ const RANGE_LABEL = { "24h": "Past 24h", "7d": "7 days", "30d": "30 days", "90d"
 const RANGE_MS = { "24h": 86400000, "7d": 7 * 86400000, "30d": 30 * 86400000, "90d": 90 * 86400000 };
 
 // Standalone, cross-platform usage aggregator (Linux / macOS / Windows).
-// Zero dependency on T3 Code: reads directly from local harness stores:
+// Zero dependency on Meherdr: reads directly from local harness stores:
 // - OpenCode SQLite DB (tokens, cost, models, daily series)
 // - Codex session JSONL logs (tokens, models, daily series)
 // Fetch per-provider live limits and local subprovider stats:
@@ -284,11 +284,11 @@ function sectionHeading(t, text, count, opts = {}) {
 
 function banner(t, text) {
   return h_flex().flex_none().mx(12).mt(8).px(10).py(6).gap(6).rounded(7).bg(t.raised).items_center()
-    .child(svg("mods/t3-tools/attention.svg").size(12).flex_none().text_color(t.blocked))
+    .child(svg("mods/meherdr-tools/attention.svg").size(12).flex_none().text_color(t.blocked))
     .child(div().flex_1().min_w(0).text_size(11).line_height("16px").text_color(t.muted).child(text));
 }
 
-export default class T3Tools extends View {
+export default class MeherdrTools extends View {
   init(_props, cx) {
     this.part = props()?.part ?? "inbox";
     // GitHub views
@@ -400,10 +400,10 @@ export default class T3Tools extends View {
     if (this.selectedRepoPath === repoPath) return;
     this.selectedRepoPath = repoPath;
     if (this.scanRoot) {
-      const prev = shared("t3.selectedRepo");
+      const prev = shared("meherdr.selectedRepo");
       const next = (prev && typeof prev === "object" && !Array.isArray(prev)) ? { ...prev } : {};
       next[this.scanRoot] = repoPath;
-      setShared("t3.selectedRepo", next);
+      setShared("meherdr.selectedRepo", next);
     }
     this.req++;
     this.items = [];
@@ -454,7 +454,7 @@ export default class T3Tools extends View {
               if (Array.isArray(parsed.repos) && parsed.repos.length) {
                 this.repos = parsed.repos;
                 this.scanRoot = parsed.scanRoot || scanRoot;
-                const savedMap = shared("t3.selectedRepo");
+                const savedMap = shared("meherdr.selectedRepo");
                 const savedPath = savedMap && typeof savedMap === "object" ? savedMap[this.scanRoot] : null;
                 const pick = this.selectedRepoPath || savedPath;
                 const valid = pick && this.repos.find((r) => r.path === pick);
@@ -496,14 +496,14 @@ export default class T3Tools extends View {
     const state = String(pr.state ?? "").toUpperCase();
     const draft = Boolean(pr.isDraft);
     const color = draft ? t.muted : state === "MERGED" ? t.ansi5 : state === "CLOSED" ? t.blocked : t.done;
-    const icon = state === "MERGED" ? "mods/t3-tools/pr-merged.svg" : state === "CLOSED" ? "mods/t3-tools/pr-closed.svg" : "mods/t3-tools/pr.svg";
+    const icon = state === "MERGED" ? "mods/meherdr-tools/pr-merged.svg" : state === "CLOSED" ? "mods/meherdr-tools/pr-closed.svg" : "mods/meherdr-tools/pr.svg";
     const login = pr.author?.login ?? "";
     const updated = relTime(pr.updatedAt);
     const labels = Array.isArray(pr.labels) ? pr.labels.filter((l) => l && l.name) : [];
     const add = Number(pr.additions) || 0, del = Number(pr.deletions) || 0;
     const review = String(pr.reviewDecision ?? "").toUpperCase();
     const reviews = { APPROVED: ["Approved", t.done], CHANGES_REQUESTED: ["Changes requested", t.blocked], REVIEW_REQUIRED: ["Review required", t.muted] }[review] ?? null;
-    let row = v_flex().id(`t3-pr-${pr.number}`).flex_none().px(12).py(9).gap(5).border_b(1).border_color(t.border)
+    let row = v_flex().id(`meherdr-pr-${pr.number}`).flex_none().px(12).py(9).gap(5).border_b(1).border_color(t.border)
       .hover((s) => s.bg(t.hover)).cursor_pointer().tooltip("Open on GitHub")
       .on_click(() => this.openExternal(pr.url))
       .child(h_flex().gap(8).items_start()
@@ -537,12 +537,12 @@ export default class T3Tools extends View {
     const state = String(issue.state ?? "").toUpperCase();
     const closed = state === "CLOSED";
     const color = closed ? t.ansi5 : t.done;
-    const icon = closed ? "mods/t3-tools/issue-closed.svg" : "mods/t3-tools/issue.svg";
+    const icon = closed ? "mods/meherdr-tools/issue-closed.svg" : "mods/meherdr-tools/issue.svg";
     const login = issue.author?.login ?? "";
     const updated = relTime(issue.updatedAt);
     const labels = Array.isArray(issue.labels) ? issue.labels.filter((l) => l && l.name) : [];
     const comments = Number(issue.comments) || 0;
-    let row = v_flex().id(`t3-issue-${issue.number}`).flex_none().px(12).py(9).gap(5).border_b(1).border_color(t.border)
+    let row = v_flex().id(`meherdr-issue-${issue.number}`).flex_none().px(12).py(9).gap(5).border_b(1).border_color(t.border)
       .hover((s) => s.bg(t.hover)).cursor_pointer().tooltip("Open on GitHub")
       .on_click(() => this.openExternal(issue.url))
       .child(h_flex().gap(8).items_start()
@@ -576,22 +576,22 @@ export default class T3Tools extends View {
     const repoName = this.repo?.nameWithOwner ?? (isPr ? "Pull requests" : "Issues");
     const head = v_flex().flex_none().border_b(1).border_color(t.border)
       .child(h_flex().h(38).px(12).gap(8).items_center()
-        .child(svg(isPr ? "mods/t3-tools/pr.svg" : "mods/t3-tools/issue.svg").size(15).flex_none().text_color(t.muted))
+        .child(svg(isPr ? "mods/meherdr-tools/pr.svg" : "mods/meherdr-tools/issue.svg").size(15).flex_none().text_color(t.muted))
         .child(div().min_w(0).flex_1().truncate().text_size(12.5).font_medium().text_color(this.repo ? t.foreground : t.muted)
           .when(Boolean(this.repo?.url), (el) => el.tooltip(this.repo.url)).child(repoName))
         .when(this.loading && this.loaded, (el) => el.child(spinner(t, 12)))
-        .child(iconButton(t, `t3-${part}-refresh`, "mods/t3-tools/refresh.svg", "Refresh", (_e, cx) => this.refreshGh(cx), { spin: this.loading && !this.loaded })))
-      .when(this.repos.length > 1, (el) => el.child(h_flex().id(`t3-${part}-repo-bar`).flex_none().w_full().px(12).pb(8).gap(4).items_center().flex_wrap()
+        .child(iconButton(t, `meherdr-${part}-refresh`, "mods/meherdr-tools/refresh.svg", "Refresh", (_e, cx) => this.refreshGh(cx), { spin: this.loading && !this.loaded })))
+      .when(this.repos.length > 1, (el) => el.child(h_flex().id(`meherdr-${part}-repo-bar`).flex_none().w_full().px(12).pb(8).gap(4).items_center().flex_wrap()
         .children(this.repos.map((r) => {
           const on = this.selectedRepoPath === r.path;
-          return h_flex().id(`t3-${part}-repo-${r.path}`).h(22).px(7).flex_none().items_center().rounded(5).cursor_pointer().text_size(11)
+          return h_flex().id(`meherdr-${part}-repo-${r.path}`).h(22).px(7).flex_none().items_center().rounded(5).cursor_pointer().text_size(11)
             .when(on, (x) => x.bg(t.selected).text_color(t.foreground).font_medium())
             .when(!on, (x) => x.bg(t.raised).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
             .on_click((_e, cx) => this.selectGhRepo(r.path, cx))
             .child(this.activeRepoLabel(r));
         }))))
       .child(h_flex().px(12).pb(8).gap(8).items_center()
-        .child(segmented(t, `t3-${part}-filter`, filters, this.filter, (id, cx) => this.setFilter(id, cx)))
+        .child(segmented(t, `meherdr-${part}-filter`, filters, this.filter, (id, cx) => this.setFilter(id, cx)))
         .child(div().flex_1())
         .when(this.loaded, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim)
           .child(`${this.items.length} ${this.items.length === 1 ? "item" : "items"}`))));
@@ -600,8 +600,8 @@ export default class T3Tools extends View {
       content = [loadingState(t, `Loading ${noun}…`)];
     } else if (this.error && !this.loaded) {
       content = [stateBox(t, {
-        icon: "mods/t3-tools/attention.svg", tone: "error", title: `Couldn't load ${noun}`,
-        body: this.error, action: "Retry", id: `t3-${part}-retry`,
+        icon: "mods/meherdr-tools/attention.svg", tone: "error", title: `Couldn't load ${noun}`,
+        body: this.error, action: "Retry", id: `meherdr-${part}-retry`,
         onAction: (_e, cx) => this.refreshGh(cx),
       })];
     } else if (!this.loaded) {
@@ -609,10 +609,10 @@ export default class T3Tools extends View {
     } else if (!this.items.length) {
       const filterLabel = this.filter === "all" ? "" : ` ${this.filter}`;
       content = [stateBox(t, {
-        icon: isPr ? "mods/t3-tools/pr.svg" : "mods/t3-tools/issue.svg", tone: "done",
+        icon: isPr ? "mods/meherdr-tools/pr.svg" : "mods/meherdr-tools/issue.svg", tone: "done",
         title: `No${filterLabel} ${noun}`,
         body: "Nothing matches this filter in the repository.",
-        action: this.repo?.url ? "Open on GitHub" : null, id: `t3-${part}-open-repo`,
+        action: this.repo?.url ? "Open on GitHub" : null, id: `meherdr-${part}-open-repo`,
         onAction: () => this.openExternal(this.repo?.url),
       })];
     } else {
@@ -620,9 +620,9 @@ export default class T3Tools extends View {
       if (this.error) content.push(banner(t, this.error));
       for (const item of this.items) content.push(isPr ? this.prRow(t, item) : this.issueRow(t, item));
     }
-    return v_flex().id(`t3-${part}`).size_full().min_h(0).text_color(t.foreground).text_size(13)
+    return v_flex().id(`meherdr-${part}`).size_full().min_h(0).text_color(t.foreground).text_size(13)
       .child(head)
-      .child(v_flex().id(`t3-${part}-list`).flex_1().min_h(0).overflow_y_scrollbar().mode("hover").children(content));
+      .child(v_flex().id(`meherdr-${part}-list`).flex_1().min_h(0).overflow_y_scrollbar().mode("hover").children(content));
   }
 
   // ---- Usage ----
@@ -636,7 +636,7 @@ export default class T3Tools extends View {
       try {
         const py = await pythonCommand();
         const [uRes, lRes] = await Promise.all([
-          exec(py.cmd, [...py.prefix, appHome() + "/mods/t3-tools/usage_scan.py"], { timeout: 45000 }).catch((e) => ({ code: -1, stderr: String(e?.message ?? e) })),
+          exec(py.cmd, [...py.prefix, appHome() + "/mods/meherdr-tools/usage_scan.py"], { timeout: 45000 }).catch((e) => ({ code: -1, stderr: String(e?.message ?? e) })),
           exec(py.cmd, [...py.prefix, "-c", LIMITS_SCRIPT], { timeout: 35000 }).catch(() => ({ code: -1, stdout: "" })),
         ]);
         if (req !== this.req) return;
@@ -725,7 +725,7 @@ export default class T3Tools extends View {
   }
 
   evaluateUsageAlert(data, limitsData = this.limits) {
-    const budgetId = shared("t3.usageBudget") || "off";
+    const budgetId = shared("meherdr.usageBudget") || "off";
     const budget = USAGE_BUDGETS.find((b) => b.id === budgetId) ?? USAGE_BUDGETS[0];
     const alerts = [];
     // 1. Live per-provider limit windows >= 90%
@@ -741,7 +741,7 @@ export default class T3Tools extends View {
       if (worst) alerts.push(worst);
     }
     // 2. External override (if set)
-    const extPct = Number(shared("t3.usagePct"));
+    const extPct = Number(shared("meherdr.usagePct"));
     if (Number.isFinite(extPct) && extPct >= 90 && !alerts.length) {
       alerts.push({ provider: "Quota", id: "quota", pct: Math.round(extPct), label: `${Math.round(extPct)}% quota`, kind: "quota", at: Date.now() });
     }
@@ -768,22 +768,22 @@ export default class T3Tools extends View {
         }
       }
     }
-    const prevAlerts = Array.isArray(shared("t3.usageAlerts")) ? shared("t3.usageAlerts") : [];
+    const prevAlerts = Array.isArray(shared("meherdr.usageAlerts")) ? shared("meherdr.usageAlerts") : [];
     const prevKey = prevAlerts.map((a) => `${a.id}:${a.pct}`).join("|");
     const nextKey = alerts.map((a) => `${a.id}:${a.pct}`).join("|");
     if (nextKey !== prevKey) {
-      setShared("t3.usageAlerts", alerts);
+      setShared("meherdr.usageAlerts", alerts);
     }
     const top = alerts.length ? [...alerts].sort((a, b) => b.pct - a.pct)[0] : null;
-    const prevTop = shared("t3.usageAlert");
+    const prevTop = shared("meherdr.usageAlert");
     const wasAlert = prevTop && typeof prevTop === "object" && Number(prevTop.pct) >= 90;
     if (top) {
-      setShared("t3.usageAlert", top);
+      setShared("meherdr.usageAlert", top);
       if (!wasAlert) {
         notify({ title: `${top.provider} usage warning (${top.pct}%)`, body: top.label, level: "warning" });
       }
     } else if (wasAlert) {
-      setShared("t3.usageAlert", null);
+      setShared("meherdr.usageAlert", null);
     }
   }
 
@@ -934,7 +934,7 @@ export default class T3Tools extends View {
     out.push(h_flex().flex_none().px(12).pt(14).pb(4).items_center()
       .child(div().text_size(11.2).font_semibold().text_color(t.muted).child("Breakdown"))
       .child(div().flex_1())
-      .child(segmented(t, "t3-usage-brk", [{ id: "model", label: "Model" }, { id: "day", label: "Day" }], this.breakdown, (id, cx) => { this.breakdown = id; cx.notify(); })));
+      .child(segmented(t, "meherdr-usage-brk", [{ id: "model", label: "Model" }, { id: "day", label: "Day" }], this.breakdown, (id, cx) => { this.breakdown = id; cx.notify(); })));
 
     if (this.breakdown === "day") {
       const revDays = [...days].reverse();
@@ -987,7 +987,7 @@ export default class T3Tools extends View {
 
     if (!providers.length && !models.length) {
       out.push(stateBox(t, {
-        icon: "mods/t3-tools/usage.svg", title: "No usage in this range",
+        icon: "mods/meherdr-tools/usage.svg", title: "No usage in this range",
         body: "No provider usage records matched this date range.",
       }));
     }
@@ -1000,7 +1000,7 @@ export default class T3Tools extends View {
     const liveProviders = this.limits?.providers ?? [];
     const errs = this.limits?.errors ?? [];
     const r24 = this.usage?.ranges?.["24h"];
-    const budgetId = shared("t3.usageBudget") || "off";
+    const budgetId = shared("meherdr.usageBudget") || "off";
     const budget = USAGE_BUDGETS.find((b) => b.id === budgetId) ?? USAGE_BUDGETS[0];
 
     // Summary bar
@@ -1055,14 +1055,14 @@ export default class T3Tools extends View {
       const needsLogin = /sign in|login|auth/i.test(errMsg);
       out.push(v_flex().flex_none().mx(14).mt(14).p(14).gap(8).rounded(10).bg(t.raised).border_1().border_color(t.border)
         .child(h_flex().gap(7).items_center()
-          .child(svg("mods/t3-tools/usage.svg").size(15).flex_none().text_color(t.muted))
+          .child(svg("mods/meherdr-tools/usage.svg").size(15).flex_none().text_color(t.muted))
           .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child("Live quota limits unavailable")))
         .child(div().text_size(11.5).line_height("17px").text_color(t.muted)
           .child(needsLogin
             ? `${errMsg} — run \`agy login\` once in your terminal; after that, Herdr calls \`agy usage --json\` automatically.`
             : (errMsg || "Run `agy login` once in your terminal to enable automatic Antigravity quota limits.")))
         .child(h_flex().pt(2).gap(6).items_center()
-          .child(button(t, "t3-limits-retry", "Retry", (_e, cx) => this.refreshUsage(cx)))));
+          .child(button(t, "meherdr-limits-retry", "Retry", (_e, cx) => this.refreshUsage(cx)))));
     }
 
     // 24h budget per provider (only when enabled)
@@ -1134,11 +1134,11 @@ export default class T3Tools extends View {
       .child(h_flex().gap(5).items_center().flex_wrap()
         .children(USAGE_BUDGETS.map((b) => {
           const on = budgetId === b.id;
-          return div().id(`t3-budget-${b.id}`).h(23).px(8).flex_none().flex().items_center().rounded(5).cursor_pointer().text_size(10.8)
+          return div().id(`meherdr-budget-${b.id}`).h(23).px(8).flex_none().flex().items_center().rounded(5).cursor_pointer().text_size(10.8)
             .when(on, (el) => el.bg(t.selected).text_color(t.foreground).font_semibold())
             .when(!on, (el) => el.bg(t.surface).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
             .on_click((_e, cx) => {
-              setShared("t3.usageBudget", b.id);
+              setShared("meherdr.usageBudget", b.id);
               this.evaluateUsageAlert(this.usage, this.limits);
               cx.notify();
             })
@@ -1161,7 +1161,7 @@ export default class T3Tools extends View {
     if (this.searchState === "error") {
       return [stateBox(t, {
         icon: "mods/workspace-chrome/search.svg", tone: "error", title: "Search failed",
-        body: this.searchError, action: "Retry", id: "t3-usages-retry",
+        body: this.searchError, action: "Retry", id: "meherdr-usages-retry",
         onAction: (_e, cx) => this.runSearch(cx),
       })];
     }
@@ -1178,7 +1178,7 @@ export default class T3Tools extends View {
       return [stateBox(t, {
         icon: "mods/workspace-chrome/search.svg", title: `No usages of “${q}”`,
         body: "Try a shorter symbol or switch to another active project.",
-        action: "Search again", id: "t3-usages-again",
+        action: "Search again", id: "meherdr-usages-again",
         onAction: (_e, cx) => this.runSearch(cx),
       })];
     }
@@ -1218,19 +1218,19 @@ export default class T3Tools extends View {
     const inSearch = this.mode === "usages";
     const head = v_flex().flex_none().border_b(1).border_color(t.border)
       .child(h_flex().h(38).px(12).gap(8).items_center()
-        .child(svg("mods/t3-tools/usage.svg").size(15).flex_none().text_color(t.muted))
+        .child(svg("mods/meherdr-tools/usage.svg").size(15).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_medium().text_color(t.foreground)
           .child(inSearch ? "Find usages" : "Usage"))
         .when(!inSearch && this.loading && this.loaded, (el) => el.child(spinner(t, 12)))
-        .child(iconButton(t, "t3-usage-search-toggle", "mods/workspace-chrome/search.svg", inSearch ? "Back to Usage" : "Find usages", (_e, cx) => {
+        .child(iconButton(t, "meherdr-usage-search-toggle", "mods/workspace-chrome/search.svg", inSearch ? "Back to Usage" : "Find usages", (_e, cx) => {
           this.mode = inSearch ? "cost" : "usages";
           cx.notify();
         }, { active: inSearch }))
-        .when(!inSearch, (el) => el.child(iconButton(t, "t3-usage-refresh", "mods/t3-tools/refresh.svg", "Refresh usage", (_e, cx) => this.refreshUsage(cx), { spin: this.loading && !this.loaded }))))
+        .when(!inSearch, (el) => el.child(iconButton(t, "meherdr-usage-refresh", "mods/meherdr-tools/refresh.svg", "Refresh usage", (_e, cx) => this.refreshUsage(cx), { spin: this.loading && !this.loaded }))))
       .when(!inSearch, (el) => el.child(h_flex().px(12).pb(8).gap(6).items_center()
-        .child(segmented(t, "t3-usage-mode", USAGE_MODES, this.mode, (id, cx) => { this.mode = id; cx.notify(); }))
+        .child(segmented(t, "meherdr-usage-mode", USAGE_MODES, this.mode, (id, cx) => { this.mode = id; cx.notify(); }))
         .child(div().flex_1())
-        .when(this.mode === "cost" || this.mode === "tokens", (x) => x.child(segmented(t, "t3-usage-range", USAGE_RANGES, this.range, (id, cx) => { this.range = id; cx.notify(); })))));
+        .when(this.mode === "cost" || this.mode === "tokens", (x) => x.child(segmented(t, "meherdr-usage-range", USAGE_RANGES, this.range, (id, cx) => { this.range = id; cx.notify(); })))));
     let content;
     if (inSearch) {
       content = this.usageSearchBody(t);
@@ -1240,22 +1240,22 @@ export default class T3Tools extends View {
       content = this.usageLimitsContent(t);
     } else if (!this.usage) {
       content = [stateBox(t, {
-        icon: "mods/t3-tools/usage.svg", tone: this.error ? "error" : "muted",
+        icon: "mods/meherdr-tools/usage.svg", tone: this.error ? "error" : "muted",
         title: this.error ? "Couldn't read usage" : "No usage data",
         body: this.error ?? "Usage is read from local provider stores with nothing sent anywhere.",
-        action: "Retry", id: "t3-usage-retry", onAction: (_e, cx) => this.refreshUsage(cx),
+        action: "Retry", id: "meherdr-usage-retry", onAction: (_e, cx) => this.refreshUsage(cx),
       })];
     } else {
       content = this.usageCostTokensContent(t, this.mode === "tokens" ? "tokens" : "cost");
     }
-    return v_flex().id("t3-usage").size_full().min_h(0).text_color(t.foreground).text_size(13)
+    return v_flex().id("meherdr-usage").size_full().min_h(0).text_color(t.foreground).text_size(13)
       .child(head)
-      .when(inSearch && Boolean(this.searchInput), (el) => el.child(h_flex().id("t3-usage-search").mx(12).mt(8).h(34).flex_none().px(10).gap(8).items_center().rounded(8)
+      .when(inSearch && Boolean(this.searchInput), (el) => el.child(h_flex().id("meherdr-usage-search").mx(12).mt(8).h(34).flex_none().px(10).gap(8).items_center().rounded(8)
         .border_1().border_color(t.border).bg(t.input).cursor_text()
         .child(svg("mods/workspace-chrome/search.svg").size(14).flex_none().text_color(t.dim))
         .child(Input.new(this.searchInput).flex_1().h_full().text_size(12.5).text_color(t.foreground))
         .when(this.searchState === "loading", (x) => x.child(spinner(t, 12)))))
-      .child(v_flex().id("t3-usage-list").flex_1().min_h(0).overflow_y_scrollbar().mode("hover").children(content));
+      .child(v_flex().id("meherdr-usage-list").flex_1().min_h(0).overflow_y_scrollbar().mode("hover").children(content));
   }
 
   // ---- Inbox ----
@@ -1297,7 +1297,7 @@ export default class T3Tools extends View {
     }
     if (changed) {
       activity.sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0));
-      setShared("t3.activity", activity.slice(0, 30));
+      setShared("meherdr.activity", activity.slice(0, 30));
     }
   }
 
@@ -1342,7 +1342,7 @@ export default class T3Tools extends View {
       pruned = pruned
         .sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0))
         .slice(0, 30);
-      setShared("t3.activity", pruned);
+      setShared("meherdr.activity", pruned);
     }
 
     const dis = dismissedMap();
@@ -1354,7 +1354,7 @@ export default class T3Tools extends View {
     const oldKeys = Object.keys(dis);
     const newKeys = Object.keys(cleaned);
     if (oldKeys.length !== newKeys.length || newKeys.some((k) => cleaned[k] !== dis[k])) {
-      setShared("t3.dismissed", cleaned);
+      setShared("meherdr.dismissed", cleaned);
       disChanged = true;
     }
     if (changed || disChanged) cx.notify();
@@ -1366,7 +1366,7 @@ export default class T3Tools extends View {
     const color = blocked ? t.blocked : t.done;
     const space = c.space;
     const when = a?.since ?? c.tab.changed_at;
-    return v_flex().id(`t3-inbox-need-${c.tab.id}`).flex_none().rounded(9).px(8).py(7).gap(4)
+    return v_flex().id(`meherdr-inbox-need-${c.tab.id}`).flex_none().rounded(9).px(8).py(7).gap(4)
       .bg(t.raised).border_1().border_color(t.border).hover((s) => s.bg(t.selected)).cursor_pointer()
       .tooltip(`${space.name} / ${c.tab.name}`)
       .on_click((_e, cx) => { jumpToCard(c); cx.notify(); })
@@ -1375,13 +1375,13 @@ export default class T3Tools extends View {
         .child(div().min_w(0).flex_1().truncate().text_size(11.3).text_color(t.muted).child(space.name))
         .when(Boolean(when), (el) => el.child(div().flex_none().text_size(10.8).text_color(t.dim).child(relTime(when)))))
       .child(h_flex().gap(7).items_center()
-        .child(svg(blocked ? "mods/t3-tools/attention.svg" : "mods/workspace-chrome/circle-check.svg").size(14).flex_none().text_color(color))
+        .child(svg(blocked ? "mods/meherdr-tools/attention.svg" : "mods/workspace-chrome/circle-check.svg").size(14).flex_none().text_color(color))
         .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(t.foreground).child(c.title))
         .child(pill(t, blocked ? "Needs you" : "Done", color)))
       .child(h_flex().gap(6).items_center().pl(21)
         .child(svg("mods/workspace-chrome/branch.svg").size(11).flex_none().text_color(t.dim))
         .child(div().min_w(0).flex_1().truncate().text_size(11.2).text_color(t.dim).child(folderLabel(space)))
-        .child(h_flex().id(`t3-inbox-dismiss-${a?.address ?? c.tab.id}`).h(22).px(7).flex_none().gap(4).items_center().rounded(6)
+        .child(h_flex().id(`meherdr-inbox-dismiss-${a?.address ?? c.tab.id}`).h(22).px(7).flex_none().gap(4).items_center().rounded(6)
           .bg(t.hover).text_size(10.8).text_color(t.muted).hover((s) => s.bg(t.selected).text_color(t.foreground)).cursor_pointer()
           .tooltip(blocked ? "Dismiss until this agent needs you again" : "Mark as read")
           .on_mouse_down("left", stop)
@@ -1393,7 +1393,7 @@ export default class T3Tools extends View {
   inboxWorkingCard(t, c) {
     const space = c.space;
     const since = c.tab.working_since ?? c.agent?.since ?? c.tab.changed_at;
-    return v_flex().id(`t3-inbox-working-${c.tab.id}`).flex_none().rounded(8).px(8).py(6).gap(3).hover((s) => s.bg(t.hover)).cursor_pointer()
+    return v_flex().id(`meherdr-inbox-working-${c.tab.id}`).flex_none().rounded(8).px(8).py(6).gap(3).hover((s) => s.bg(t.hover)).cursor_pointer()
       .tooltip(`${space.name} / ${c.tab.name}`)
       .on_click((_e, cx) => { jumpToCard(c); cx.notify(); })
       .child(h_flex().gap(6).items_center()
@@ -1409,9 +1409,9 @@ export default class T3Tools extends View {
   inboxRecentRow(t, e, liveCard) {
     const blocked = e.status === "blocked";
     const color = blocked ? t.blocked : t.done;
-    const icon = blocked ? "mods/t3-tools/attention.svg" : "mods/workspace-chrome/circle-check.svg";
+    const icon = blocked ? "mods/meherdr-tools/attention.svg" : "mods/workspace-chrome/circle-check.svg";
     const canJump = Boolean(liveCard);
-    return h_flex().id(`t3-inbox-recent-${e.key}`).flex_none().gap(8).items_center().rounded(8).px(8).py(5)
+    return h_flex().id(`meherdr-inbox-recent-${e.key}`).flex_none().gap(8).items_center().rounded(8).px(8).py(5)
       .when(canJump, (el) => el.hover((s) => s.bg(t.hover)).cursor_pointer().on_click((_e, cx) => { jumpToCard(liveCard); cx.notify(); }))
       .tooltip(canJump ? `${e.spaceName} / ${e.title}` : `${e.spaceName} / ${e.title} (closed)`)
       .child(h_flex().size(20).flex_none().items_center().justify_center().rounded(6).bg(t.raised)
@@ -1436,7 +1436,7 @@ export default class T3Tools extends View {
       : c.status === "idle" ? (a?.program?.name ?? "Idle") : (c.lead?.program?.name ?? "shell");
     const statusColor = dismissed ? t.dim : c.status === "blocked" ? t.blocked : c.status === "done" ? t.done : c.status === "working" ? t.working : t.dim;
     const when = a?.since ?? c.tab.changed_at;
-    return h_flex().id(`t3-inbox-conv-${c.tab.id}`).flex_none().gap(8).items_center().rounded(8).px(8).py(6).hover((s) => s.bg(t.hover)).cursor_pointer()
+    return h_flex().id(`meherdr-inbox-conv-${c.tab.id}`).flex_none().gap(8).items_center().rounded(8).px(8).py(6).hover((s) => s.bg(t.hover)).cursor_pointer()
       .tooltip(`${space.name} / ${c.tab.name}`)
       .on_click((_e, cx) => { jumpToCard(c); cx.notify(); })
       .child(avatar(t, space.name, spaceColor(space, c.spaceIndex, t), 18))
@@ -1478,15 +1478,15 @@ export default class T3Tools extends View {
       .slice(0, 6);
 
     const out = [];
-    const rawAlerts = shared("t3.usageAlerts");
+    const rawAlerts = shared("meherdr.usageAlerts");
     const usageAlerts = Array.isArray(rawAlerts) ? rawAlerts.filter((a) => a && Number(a.pct) >= 90) : [];
-    const rawUsageAlert = shared("t3.usageAlert");
+    const rawUsageAlert = shared("meherdr.usageAlert");
     const fallbackAlert = !usageAlerts.length && rawUsageAlert && typeof rawUsageAlert === "object" && Number(rawUsageAlert.pct) >= 90 ? [rawUsageAlert] : [];
     for (const ua of [...usageAlerts, ...fallbackAlert]) {
-      out.push(h_flex().id(`t3-inbox-usage-alert-${ua.id ?? ua.provider ?? "q"}`).flex_none().mt(6).px(10).py(8).gap(8).rounded(9)
+      out.push(h_flex().id(`meherdr-inbox-usage-alert-${ua.id ?? ua.provider ?? "q"}`).flex_none().mt(6).px(10).py(8).gap(8).rounded(9)
         .bg(t.blocked + "22").border_1().border_color(t.blocked).cursor_pointer().hover((s) => s.bg(t.blocked + "33"))
-        .on_click(() => { setShared("t3.panel", "usage"); run("layout.select", { stack: "panel-body", child: "usage" }); run("layout.show", { id: "panel" }); })
-        .child(svg("mods/t3-tools/attention.svg").size(14).flex_none().text_color(t.blocked))
+        .on_click(() => { setShared("meherdr.panel", "usage"); run("layout.select", { stack: "panel-body", child: "usage" }); run("layout.show", { id: "panel" }); })
+        .child(svg("mods/meherdr-tools/attention.svg").size(14).flex_none().text_color(t.blocked))
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(div().text_size(12.2).font_semibold().text_color(t.foreground).child(`${ua.provider || "Usage"} warning (${ua.pct}%)`))
           .child(div().text_size(11).text_color(t.muted).truncate().child(ua.label || "Usage reached ≥90%")))
@@ -1505,9 +1505,9 @@ export default class T3Tools extends View {
         .child(div().text_size(11.2).font_semibold().text_color(t.muted).child("Recent"))
         .child(div().text_size(11.2).font_semibold().text_color(t.muted).opacity(0.75).child(String(recent.length)))
         .child(div().flex_1())
-        .child(div().id("t3-inbox-clear-recent").px(6).py(2).rounded(4).text_size(10.8).text_color(t.dim).cursor_pointer()
+        .child(div().id("meherdr-inbox-clear-recent").px(6).py(2).rounded(4).text_size(10.8).text_color(t.dim).cursor_pointer()
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .on_click((_e, cx) => { setShared("t3.activity", []); cx.notify(); })
+          .on_click((_e, cx) => { setShared("meherdr.activity", []); cx.notify(); })
           .child("Clear")));
       for (const e of recent) out.push(this.inboxRecentRow(t, e, liveTabs.get(e.tab)));
     }
@@ -1517,24 +1517,24 @@ export default class T3Tools extends View {
     }
     if (!cards.length && !recent.length) {
       out.push(stateBox(t, {
-        icon: "mods/t3-tools/inbox.svg", title: "Nothing needs you",
+        icon: "mods/meherdr-tools/inbox.svg", title: "Nothing needs you",
         body: "Agent notifications land here: blocked agents, finished work, and every conversation you can jump back to.",
-        action: "New space", id: "t3-inbox-new-space", onAction: () => run("space.new"), primary: true,
+        action: "New space", id: "meherdr-inbox-new-space", onAction: () => run("space.new"), primary: true,
       }));
     }
     const summary = needs.length
       ? `${needs.length} need${needs.length === 1 ? "s" : ""} you`
       : working.length ? `${working.length} working` : "All caught up";
-    return v_flex().id("t3-inbox").size_full().min_h(0).text_color(t.foreground).text_size(13)
+    return v_flex().id("meherdr-inbox").size_full().min_h(0).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
-        .child(svg("mods/t3-tools/inbox.svg").size(15).flex_none().text_color(t.muted))
+        .child(svg("mods/meherdr-tools/inbox.svg").size(15).flex_none().text_color(t.muted))
         .child(div().flex_none().text_size(12.5).font_medium().text_color(t.foreground).child("Inbox"))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(needs.length ? t.muted : t.dim).child(summary))
-        .when(needs.length > 0, (el) => el.child(button(t, "t3-inbox-dismiss-all", "Dismiss all", (_e, cx) => {
+        .when(needs.length > 0, (el) => el.child(button(t, "meherdr-inbox-dismiss-all", "Dismiss all", (_e, cx) => {
           dismissAgents(needs.map((c) => c.agent).filter(Boolean));
           cx.notify();
         }))))
-      .child(v_flex().id("t3-inbox-list").flex_1().min_h(0).overflow_y_scrollbar().mode("hover").px(8).pb(10).gap(2).children(out));
+      .child(v_flex().id("meherdr-inbox-list").flex_1().min_h(0).overflow_y_scrollbar().mode("hover").px(8).pb(10).gap(2).children(out));
   }
 
   // ---- Panel tab strip ----
@@ -1545,10 +1545,10 @@ export default class T3Tools extends View {
     const current = info.active ?? info.last;
     const list = agents(), dis = dismissedMap();
     const needs = list.filter((a) => (a.status === "blocked" || a.status === "done") && !isDismissed(a, dis)).length;
-    return h_flex().id("t3-panel-tabs").size_full().px(8).items_center().gap(1).bg(t.background).border_b(1).border_color(t.border)
+    return h_flex().id("meherdr-panel-tabs").size_full().px(8).items_center().gap(1).bg(t.background).border_b(1).border_color(t.border)
       .children(PANEL_TABS.map((item) => {
         const on = item.id === current;
-        return h_flex().id(`t3-panel-tab-${item.id}`).h(28).px(8).flex_none().gap(5).items_center().rounded(6).cursor_pointer()
+        return h_flex().id(`meherdr-panel-tab-${item.id}`).h(28).px(8).flex_none().gap(5).items_center().rounded(6).cursor_pointer()
           .when(on, (el) => el.bg(t.selected).text_color(t.foreground))
           .when(!on, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
           .on_mouse_down("left", stop)
@@ -1558,7 +1558,7 @@ export default class T3Tools extends View {
             .bg(t.blocked).text_color("#ffffff").text_size(9.5).font_semibold().child(String(needs))));
       }))
       .child(div().flex_1())
-      .child(iconButton(t, "t3-panel-close", "mods/workspace-chrome/x.svg", "Hide panel", () => run("layout.hide", { id: "panel" }), { size: 13 }));
+      .child(iconButton(t, "meherdr-panel-close", "mods/workspace-chrome/x.svg", "Hide panel", () => run("layout.hide", { id: "panel" }), { size: 13 }));
   }
 
   render(cx) {

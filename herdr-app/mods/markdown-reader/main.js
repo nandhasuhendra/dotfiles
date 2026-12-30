@@ -464,7 +464,7 @@ export default class MarkdownReader extends View {
     this.rawCode = null;
     this.loadedFile = null;
     this.viewMode = "preview";
-    this.docTheme = shared("t3.docTheme") === "light" ? "light" : "dark";
+    this.docTheme = shared("meherdr.docTheme") === "light" ? "light" : "dark";
     this.error = null;
     this.searchError = null;
     this.loading = false;
@@ -498,7 +498,7 @@ export default class MarkdownReader extends View {
   }
 
   checkSharedRequest(cx) {
-    const req = shared("t3.docRequest");
+    const req = shared("meherdr.docRequest");
     if (!req || !req.file || req.ts === this.lastDocReq) return;
     this.lastDocReq = req.ts;
     if (req.cwd) this.base = clean(req.cwd);
@@ -541,7 +541,7 @@ export default class MarkdownReader extends View {
     const next = mode === "light" ? "light" : "dark";
     if (this.docTheme === next) return;
     this.docTheme = next;
-    setShared("t3.docTheme", next);
+    setShared("meherdr.docTheme", next);
     this.syncRawEditor();
     if (this.content) this.scheduleMermaid(this.content, cx);
     cx.notify();
