@@ -146,62 +146,23 @@ function isTableSep(line) {
   return /^\s*\|?[\s:-]+\|[\s|:-]+\s*$/.test(line);
 }
 
+function selectableText(id, text, size, color) {
+  return TextView.markdown(id, String(text ?? ""))
+    .w_full()
+    .text_size(size)
+    .text_color(color)
+    .selectable(true)
+    .scrollable(false);
+}
+
+// Convert inline code backticks to bold so GPUI's global dark theme never paints
+// dark rectangles behind inline code in Light mode, while keeping full drag-select.
+function lightSafeInline(text) {
+  return String(text ?? "").replace(/`([^`]+)`/g, "**$1**");
+}
+
 function renderInlineLight(text, doc, size, keyPrefix) {
-  const re = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))/g;
-  const parts = String(text || "").split(re).filter(Boolean);
-  if (parts.length <= 1) {
-    return div().text_size(size).text_color(doc.foreground).child(cleanInline(text));
-  }
-  const hasRich = parts.some(p => p.startsWith("`") || p.startsWith("**") || p.startsWith("["));
-  if (!hasRich) {
-    return div().text_size(size).text_color(doc.foreground).child(cleanInline(text));
-  }
-  return h_flex()
-    .flex_wrap()
-    .gap(0)
-    .items_baseline()
-    .children(
-      parts.flatMap((tok, idx) => {
-        if (tok.startsWith("`") && tok.endsWith("`")) {
-          return [
-            div()
-              .px(4)
-              .py(1)
-              .mx(1)
-              .rounded(4)
-              .bg(doc.surface)
-              .text_size(Math.max(10.5, size - 1))
-              .text_color("#8839ef")
-              .child(tok.slice(1, -1)),
-          ];
-        }
-        if (tok.startsWith("**") && tok.endsWith("**")) {
-          return [
-            div()
-              .text_size(size)
-              .font_semibold()
-              .text_color(doc.foreground)
-              .child(cleanInline(tok.slice(2, -2))),
-          ];
-        }
-        const m = tok.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
-        if (m) {
-          return [
-            div()
-              .id(`${keyPrefix}-lnk-${idx}`)
-              .text_size(size)
-              .text_color(doc.ansi4)
-              .cursor_pointer()
-              .on_click(() => openExternal(m[2]))
-              .child(m[1]),
-          ];
-        }
-        // Split plain text into words so flex_wrap wraps naturally instead of overflowing
-        return cleanInline(tok).split(/(\s+)/).filter(Boolean).map(w =>
-          div().text_size(size).text_color(doc.foreground).child(w)
-        );
-      })
-    );
+  return selectableText(keyPrefix, lightSafeInline(text), size, doc.foreground);
 }
 
 function renderLightMarkdown(markdown, doc, fontSize, keyPrefix) {
@@ -251,9 +212,7 @@ function renderLightMarkdown(markdown, doc, fontSize, keyPrefix) {
           .child(
             div()
               .p(10)
-              .text_size(Math.max(11, fontSize - 1))
-              .text_color(doc.foreground)
-              .child(codeLines.join("\n"))
+              .child(selectableText(`${keyPrefix}-code-${k}`, codeLines.join("  \n"), Math.max(11, fontSize - 1), doc.foreground))
           )
       );
       k++;
@@ -278,7 +237,7 @@ function renderLightMarkdown(markdown, doc, fontSize, keyPrefix) {
           .mt(lvl <= 2 ? 14 : 10)
           .mb(4)
           .when(lvl <= 2, el => el.pb(4).border_b(1).border_color(doc.border))
-          .child(div().text_size(sz).font_semibold().text_color("#4c4f69").child(text))
+          .child(selectableText(`${keyPrefix}-h-${k}`, `**${text}**`, sz, "#4c4f69"))
       );
       i++;
       k++;
@@ -309,16 +268,13 @@ function renderLightMarkdown(markdown, doc, fontSize, keyPrefix) {
               .border_b(1)
               .border_color(doc.border)
               .children(
-                header.map(cell =>
+                header.map((cell, ci) =>
                   div()
                     .flex_1()
                     .min_w(0)
                     .px(10)
                     .py(7)
-                    .text_size(Math.max(11, fontSize - 1))
-                    .font_semibold()
-                    .text_color(doc.foreground)
-                    .child(cleanInline(cell))
+                    .child(selectableText(`${keyPrefix}-th-${k}-${ci}`, `**${cleanInline(cell)}**`, Math.max(11, fontSize - 1), doc.foreground))
                 )
               )
           )
@@ -335,9 +291,7 @@ function renderLightMarkdown(markdown, doc, fontSize, keyPrefix) {
                       .min_w(0)
                       .px(10)
                       .py(7)
-                      .text_size(Math.max(11, fontSize - 1))
-                      .text_color(doc.foreground)
-                      .child(cleanInline(row[ci] ?? ""))
+                      .child(selectableText(`${keyPrefix}-td-${k}-${ri}-${ci}`, lightSafeInline(row[ci] ?? ""), Math.max(11, fontSize - 1), doc.foreground))
                   )
                 )
             )
@@ -364,7 +318,7 @@ function renderLightMarkdown(markdown, doc, fontSize, keyPrefix) {
           .bg(doc.chrome)
           .border_l(3)
           .border_color(doc.ansi5)
-          .child(div().flex_1().min_w(0).text_size(fontSize).text_color(doc.muted).child(cleanInline(qLines.join(" "))))
+          .child(div().flex_1().min_w(0).child(selectableText(`${keyPrefix}-q-${k}`, lightSafeInline(qLines.join(" ")), fontSize, doc.muted)))
       );
       k++;
       continue;
