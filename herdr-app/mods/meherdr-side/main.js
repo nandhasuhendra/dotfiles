@@ -232,7 +232,7 @@ function harnessTitle(lead, space, titles) {
   return null;
 }
 
-function conversationTitle(tab, lead, space, titles) {
+function conversationTitle(tab, lead, space, titles, cwdCounts) {
   const prog = lead?.program?.name;
   if (tab?.named && tab.name) return tab.name;
   if (lead?.program?.agent) {
@@ -242,8 +242,16 @@ function conversationTitle(tab, lead, space, titles) {
     const generic = new Set(["agy", "antigravity", "opencode", "codex", "claude", "claude-code", "cursor", "copilot", "grok", "omp", "pi"]);
     const telling = live && live !== lead.terminal && live !== prog && !isPath && !live.includes("@") && !generic.has(live.toLowerCase());
     if (telling) return live;
-    const fromDb = harnessTitle(lead, space, titles);
-    if (fromDb) return fromDb;
+    const cwd = lead.cwd || space?.folder;
+    const dupKey = cwd ? `${space?.id}:${lead.program.key}:${cwd}` : null;
+    const isSharedCwd = dupKey && (cwdCounts?.get(dupKey) ?? 1) > 1;
+    // Only use cwd-keyed DB titles when unique to one tab in this space.
+    if (!isSharedCwd) {
+      const fromDb = harnessTitle(lead, space, titles);
+      if (fromDb) return fromDb;
+    }
+    if (lead?.name) return lead.name;
+    if (isSharedCwd && prog) return `${prog} · ${tab.position ?? tab.name ?? ""}`.trim();
   }
   if (lead?.name) return lead.name;
   if (prog) return prog;
@@ -404,7 +412,7 @@ function compactUsage(usage) {
 }
 
 function threadCard(t, card, opts = {}) {
-  const { tree = false, isLast = false, showSpace = false } = opts;
+  const { tree = false, isLast = false, showSpace = false, drag = null, tabIndex = 0 } = opts;
   const { tab, space, lead, agent, status, helpers, dismissed, color, usage } = card;
   const usageText = compactUsage(usage);
   const on = Boolean(space.active && tab.active);
@@ -418,6 +426,9 @@ function threadCard(t, card, opts = {}) {
   const helperEl = subAgentBadge(t, helpers);
   const program = agent?.program ?? lead?.program;
 
+  const isDragging = drag?.dragTab === tab.id;
+  const isDropTarget = drag?.dragTab && drag.dragTab !== tab.id && drag.dragTabSpace === space.id && drag.hoverTab === tab.id;
+
   const tipParts = [
     `${space.name} / ${card.title}`,
     space.machine ? `machine: ${space.machine}` : "local",
@@ -430,6 +441,7 @@ function threadCard(t, card, opts = {}) {
 
   const dotColor = showBlocked ? t.blocked : showDone ? t.done : null;
   const rowContent = h_flex().flex_1().min_w(0).h(tree ? 26 : 28).px(tree ? 6 : 8).gap(6.5).items_center().rounded(5)
+    .when(isDropTarget, (el) => el.border_t(2).border_color(t.accent))
     .when(on, (el) => el.bg(t.selected))
     .when(!on && showBlocked, (el) => el.bg(hexAlpha(t.blocked, "10")))
     .hover((s) => s.bg(on ? t.selected : t.hover))
@@ -447,6 +459,7 @@ function threadCard(t, card, opts = {}) {
     .when(!dotColor && status !== "working" && Boolean(timeText), (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).opacity(0.7).child(timeText)));
 
   return h_flex().id(`meherdr-thread-${tab.id}`).relative().flex_none().h(tree ? 26 : 28).items_center()
+    .when(isDragging, (el) => el.opacity(0.5))
     .when(tree, (el) => el.pl(42).pr(2)
       // Smooth rounded L-shaped tree connector aligned under the monogram tile
       .when(!isLast, (x) => x.child(div().absolute().left(28).top(0).w(1.5).h("100%").bg(t.border)))
@@ -454,12 +467,50 @@ function threadCard(t, card, opts = {}) {
     .when(!tree, (el) => el.px(2))
     .cursor_pointer()
     .tooltip(tipParts.join(" · "))
-    .on_click(() => jumpTo(card))
+    .on_hover((hovered, cx) => {
+      if (!drag) return;
+      if (hovered && drag.dragTab && drag.dragTabSpace === space.id && drag.hoverTab !== tab.id) {
+        drag.hoverTab = tab.id;
+        cx.notify();
+      } else if (!hovered && drag.hoverTab === tab.id) {
+        drag.hoverTab = null;
+        cx.notify();
+      }
+    })
+    .on_mouse_down("left", (e, cx) => {
+      if (!drag) return;
+      cx.stop_propagation();
+      if (e.click_count === 2) {
+        drag.dragTab = null;
+        drag.dragTabSpace = null;
+        drag.hoverTab = null;
+        run("tab.rename", { id: tab.id });
+        return;
+      }
+      drag.dragTab = tab.id;
+      drag.dragTabSpace = space.id;
+      drag.hoverTab = null;
+    })
+    .on_mouse_up("left", (_e, cx) => {
+      if (!drag || !drag.dragTab) { jumpTo(card); return; }
+      cx.stop_propagation();
+      const from = drag.dragTab;
+      const fromSpace = drag.dragTabSpace;
+      drag.dragTab = null;
+      drag.dragTabSpace = null;
+      drag.hoverTab = null;
+      if (from && from !== tab.id && fromSpace === space.id) {
+        run("tab.move", { id: from, index: tabIndex + 1 });
+      } else {
+        jumpTo(card);
+      }
+      cx.notify();
+    })
     .on_mouse_down("right", (e, cx) => rightClickTab(card, e, cx))
     .child(rowContent);
 }
 
-function spaceGroupRow(t, space, group, color, folded, onToggleFold) {
+function spaceGroupRow(t, space, group, color, folded, onToggleFold, drag, spaceIndex) {
   const activeInSpace = group.some((c) => c.space.active && c.tab.active);
   const hasBlocked = group.some((c) => c.status === "blocked" && !c.dismissed);
   const hasDone = !hasBlocked && group.some((c) => c.status === "done" && !c.dismissed);
@@ -467,16 +518,48 @@ function spaceGroupRow(t, space, group, color, folded, onToggleFold) {
   const countColor = hasBlocked ? t.blocked : hasDone ? t.done : hasWorking ? t.working : color;
   const branch = space.branch || group.find((c) => c.lead?.branch)?.lead?.branch || null;
   const chevron = folded ? "mods/workspace-chrome/chevron-right.svg" : "mods/workspace-chrome/chevron-down.svg";
+  const isDragging = drag?.dragSpace === space.id;
+  const isDropTarget = drag?.dragSpace && drag.dragSpace !== space.id && drag.hoverSpace === space.id;
   return h_flex().id(`meherdr-space-${space.id}`).min_h(branch ? 40 : 34).flex_none().px(6).py(4).mt(5).gap(7).items_center().rounded(7).cursor_pointer()
+    .when(isDragging, (el) => el.opacity(0.5))
+    .when(isDropTarget, (el) => el.border_t(2).border_color(t.accent))
     .when(space.active || activeInSpace, (el) => el.bg(hexAlpha(t.selected, "cc")))
     .when(!(space.active || activeInSpace), (el) => el.hover((s) => s.bg(t.hover)))
-    .on_click((_e, cx) => {
-      if (space.active || activeInSpace) {
+    .on_hover((hovered, cx) => {
+      if (!drag) return;
+      if (hovered && drag.dragSpace && drag.hoverSpace !== space.id) {
+        drag.hoverSpace = space.id;
+        cx.notify();
+      } else if (!hovered && drag.hoverSpace === space.id) {
+        drag.hoverSpace = null;
+        cx.notify();
+      }
+    })
+    .on_mouse_down("left", (_e, cx) => {
+      if (!drag) return;
+      cx.stop_propagation();
+      drag.dragSpace = space.id;
+      drag.hoverSpace = null;
+    })
+    .on_mouse_up("left", (_e, cx) => {
+      if (!drag || !drag.dragSpace) {
+        if (space.active || activeInSpace) onToggleFold(space.id, cx);
+        else { if (folded) onToggleFold(space.id, cx); run("space.select", { id: space.id }); }
+        return;
+      }
+      cx.stop_propagation();
+      const from = drag.dragSpace;
+      drag.dragSpace = null;
+      drag.hoverSpace = null;
+      if (from && from !== space.id) {
+        run("space.move", { id: from, index: spaceIndex + 1 });
+      } else if (space.active || activeInSpace) {
         onToggleFold(space.id, cx);
       } else {
         if (folded) onToggleFold(space.id, cx);
         run("space.select", { id: space.id });
       }
+      cx.notify();
     })
     .on_mouse_down("right", (e, cx) => rightClickSpace(space, e, cx))
     .child(h_flex().id(`meherdr-fold-${space.id}`).h(22).flex_none().gap(3).items_center().rounded(4)
@@ -532,6 +615,11 @@ export default class MeherdrSide extends View {
     this.part = props()?.part ?? "top";
     this.titles = null;
     this.loadingTitles = false;
+    this.dragTab = null;
+    this.dragTabSpace = null;
+    this.hoverTab = null;
+    this.dragSpace = null;
+    this.hoverSpace = null;
     const savedFolded = shared("meherdr.folded");
     this.folded = new Set(Array.isArray(savedFolded) ? savedFolded : []);
     if (checking()) return;
@@ -647,6 +735,18 @@ export default class MeherdrSide extends View {
       }
     }
 
+    const cwdCounts = new Map();
+    allSpaces.forEach((space) => {
+      for (const tab of space.tabs ?? []) {
+        const lead = leadPanes.get(tab.id) ?? allPanes.find((p) => p.tab === tab.id);
+        const cwd = lead?.cwd || space?.folder;
+        if (lead?.program?.agent && cwd) {
+          const k = `${space.id}:${lead.program.key}:${cwd}`;
+          cwdCounts.set(k, (cwdCounts.get(k) ?? 0) + 1);
+        }
+      }
+    });
+
     const cards = [];
     allSpaces.forEach((space, si) => {
       for (const tab of space.tabs ?? []) {
@@ -661,8 +761,8 @@ export default class MeherdrSide extends View {
         const helpers = agent ? (helpersByParent.get(agent.address) ?? []) : [];
         const dismissed = Boolean(agent && isDismissed(agent, dis));
         cards.push({
-          tab, space, lead, agent, status, helpers, dismissed,
-          title: conversationTitle(tab, lead, space, this.titles),
+          tab, space, spaceIndex: si, lead, agent, status, helpers, dismissed,
+          title: conversationTitle(tab, lead, space, this.titles, cwdCounts),
           usage: harnessUsage(lead, space, this.titles),
           color: spaceColor(space, si, t),
           pinned: Boolean(agent?.pinned),
@@ -727,7 +827,8 @@ export default class MeherdrSide extends View {
         if (idle.length) { out.push(sectionHeading(t, "Idle", idle.length, t.muted)); for (const c of idle) pushCard(c, { showSpace: true }); }
         if (shell.length) { out.push(sectionHeading(t, "Terminals", shell.length, t.muted)); for (const c of shell) pushCard(c, { showSpace: true }); }
       } else {
-        // Keep every tab nested under its own project/space as sub-rows.
+        // Keep every tab nested under its own project/space in manual tab order
+        // so dragging tabs and spaces reorders them cleanly without snapping back.
         const bySpace = new Map();
         for (const c of cards) {
           if (!bySpace.has(c.space.id)) bySpace.set(c.space.id, []);
@@ -735,13 +836,12 @@ export default class MeherdrSide extends View {
         }
         for (const group of bySpace.values()) {
           const first = group[0];
-          const sorted = sortCards(group);
           const isFolded = this.folded.has(first.space.id);
-          out.push(spaceGroupRow(t, first.space, sorted, first.color, isFolded, toggleFold));
+          out.push(spaceGroupRow(t, first.space, group, first.color, isFolded, toggleFold, this, first.spaceIndex));
           if (!isFolded) {
-            sorted.forEach((c, idx) => pushCard(c, { tree: true, isLast: idx === sorted.length - 1 }));
+            group.forEach((c, idx) => pushCard(c, { tree: true, isLast: idx === group.length - 1, drag: this, tabIndex: idx }));
           } else {
-            for (const c of sorted) if (c.agent) orderedAgents.push(c.agent.address);
+            for (const c of group) if (c.agent) orderedAgents.push(c.agent.address);
           }
         }
       }

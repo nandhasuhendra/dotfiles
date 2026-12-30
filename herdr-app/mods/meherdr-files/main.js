@@ -1,7 +1,7 @@
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Input, InputState, TextView } from "gpui-base";
-import { openOverlay, spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { openOverlay, spaces, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, props } from "herdr";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -236,6 +236,7 @@ export default class Files extends View {
 
   show(path, cx, mode = null) {
     this.code?.release(); this.code = null; this.file = path; this.fileError = null; this.fileText = null;
+    this.fileRawFull = null; this.fileTruncated = false; this.fileSaving = false; this.fileSaveMsg = null;
     if (path && isMarkdown(path)) this.mdMode = mode || this.mdMode || "preview";
     else this.mdMode = "raw";
     if (!path || !cx) return;
@@ -247,12 +248,46 @@ export default class Files extends View {
         if (text === null) { this.fileError = "This file is no longer available"; return; }
         if (text.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
         const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
-        this.fileText = text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text;
-        this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: true,
+        this.fileTruncated = text.length > 400000;
+        this.fileRawFull = text;
+        this.fileText = this.fileTruncated ? text.slice(0, 400000) + "\n… (file truncated)" : text;
+        this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: this.fileTruncated || Boolean(on),
           value: this.fileText,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
+        this.code.on("change", (_e, cx2) => {
+          if (this.fileSaveMsg === "Saved") this.fileSaveMsg = null;
+          cx2.notify();
+        });
       } catch { if (this.file === path && this.current(context)) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
       finally { cx.notify(); }
+    });
+  }
+
+  isFileDirty() {
+    return Boolean(this.code && this.file && !this.fileTruncated && !this.on && this.code.value() !== this.fileText);
+  }
+
+  saveFile(cx) {
+    if (!this.code || !this.file || this.fileSaving || this.fileTruncated || this.on) return;
+    const next = this.code.value();
+    const expected = this.fileRawFull;
+    const target = under(this.root, this.file);
+    this.fileSaving = true;
+    this.fileSaveMsg = "Saving…";
+    cx.notify();
+    cx.spawn(async cx2 => {
+      try {
+        await writeTextFile(target, next, expected);
+        this.fileRawFull = next;
+        this.fileText = next;
+        this.fileSaveMsg = "Saved";
+        this.refresh(cx2);
+      } catch (e) {
+        this.fileSaveMsg = "Save failed: " + String(e?.message || e).slice(0, 120);
+      } finally {
+        this.fileSaving = false;
+        cx2.notify();
+      }
     });
   }
 
@@ -416,7 +451,16 @@ export default class Files extends View {
         .when(!bare, el => el.border_b(1).border_color(t.border))
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
         .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? ""))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.fileSaveMsg ?? this.file ?? this.root?.split(/[\\/]/).pop() ?? ""))
+        .when(Boolean(this.file) && !this.fileTruncated && !this.on && !(isMarkdown(this.file) && this.mdMode === "preview"), el => el.child(
+          div().id("files-save").h(22).px(8).flex_none().flex().items_center().rounded(5).cursor_pointer().text_size(11).font_medium()
+            .bg(this.isFileDirty() ? t.selected ?? t.surface : t.chrome ?? t.background)
+            .text_color(this.isFileDirty() ? t.foreground : t.muted)
+            .border_1().border_color(this.isFileDirty() ? t.accent : t.border)
+            .hover(s => s.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx2) => this.saveFile(cx2))
+            .child(this.fileSaving ? "Saving…" : (this.isFileDirty() ? "Save •" : "Save"))
+        ))
         .when(Boolean(this.file) && isMarkdown(this.file), el => el.child(
           h_flex().flex_none().p(2).gap(2).rounded(6).border_1().border_color(t.border).bg(t.chrome ?? t.background)
             .child(div().id("files-md-preview").h(20).px(7).flex().items_center().rounded(4).cursor_pointer().text_size(11)
@@ -441,7 +485,15 @@ export default class Files extends View {
               .w_full().text_size(14).text_color(t.foreground).selectable(true).scrollable(false))
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")))
       .when(Boolean(this.file) && !(isMarkdown(this.file) && this.mdMode === "preview"), el => el.child(this.code
-        ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
+        ? div().flex_1().min_h(0).flex().flex_col()
+            .on_key_down((e, cx2) => {
+              const mod = e.modifiers?.platform || e.modifiers?.control;
+              if (mod && String(e.key).toLowerCase() === "s") {
+                cx2.stop_propagation();
+                this.saveFile(cx2);
+              }
+            })
+            .child(Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0))
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
   }
 }

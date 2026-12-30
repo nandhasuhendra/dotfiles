@@ -1458,10 +1458,6 @@ export default class MeherdrTools extends View {
     const dis = dismissedMap();
     const needs = cards.filter((c) => (c.status === "blocked" || c.status === "done") && (c.agent ? !isDismissed(c.agent, dis) : true));
     needs.sort((a, b) => ((a.status === "blocked" ? 0 : 1) - (b.status === "blocked" ? 0 : 1)) || ((b.agent?.since ?? 0) - (a.agent?.since ?? 0)));
-    const needKeys = new Set(needs.map((c) => c.tab.id));
-    const working = cards.filter((c) => c.status === "working" && !needKeys.has(c.tab.id));
-    const workKeys = new Set(working.map((c) => c.tab.id));
-    const rest = cards.filter((c) => !needKeys.has(c.tab.id) && !workKeys.has(c.tab.id));
     const liveTabs = new Map(cards.map((c) => [c.tab.id, c]));
     const liveAgents = new Map(agents().map((a) => [a.address, a]));
     const shownKeys = new Set(needs.map((c) => (c.agent ? `${c.agent.address}|${tokenOf(c.agent)}` : "")));
@@ -1482,7 +1478,8 @@ export default class MeherdrTools extends View {
     const usageAlerts = Array.isArray(rawAlerts) ? rawAlerts.filter((a) => a && Number(a.pct) >= 90) : [];
     const rawUsageAlert = shared("meherdr.usageAlert");
     const fallbackAlert = !usageAlerts.length && rawUsageAlert && typeof rawUsageAlert === "object" && Number(rawUsageAlert.pct) >= 90 ? [rawUsageAlert] : [];
-    for (const ua of [...usageAlerts, ...fallbackAlert]) {
+    const allUsageAlerts = [...usageAlerts, ...fallbackAlert];
+    for (const ua of allUsageAlerts) {
       out.push(h_flex().id(`meherdr-inbox-usage-alert-${ua.id ?? ua.provider ?? "q"}`).flex_none().mt(6).px(10).py(8).gap(8).rounded(9)
         .bg(t.blocked + "22").border_1().border_color(t.blocked).cursor_pointer().hover((s) => s.bg(t.blocked + "33"))
         .on_click(() => { setShared("meherdr.panel", "usage"); run("layout.select", { stack: "panel-body", child: "usage" }); run("layout.show", { id: "panel" }); })
@@ -1496,10 +1493,6 @@ export default class MeherdrTools extends View {
       out.push(sectionHeading(t, "Needs you", needs.length, { px: 6, color: t.muted }));
       for (const c of needs) out.push(this.inboxAttentionCard(t, c));
     }
-    if (working.length) {
-      out.push(sectionHeading(t, "Working", working.length, { px: 6, color: t.muted }));
-      for (const c of working) out.push(this.inboxWorkingCard(t, c));
-    }
     if (recent.length) {
       out.push(h_flex().h(28).flex_none().px(6).mt(6).gap(6).items_center()
         .child(div().text_size(11.2).font_semibold().text_color(t.muted).child("Recent"))
@@ -1511,20 +1504,16 @@ export default class MeherdrTools extends View {
           .child("Clear")));
       for (const e of recent) out.push(this.inboxRecentRow(t, e, liveTabs.get(e.tab)));
     }
-    if (rest.length) {
-      out.push(sectionHeading(t, "Conversations", rest.length, { px: 6, color: t.muted }));
-      for (const c of rest) out.push(this.inboxConversationRow(t, c, dis));
-    }
-    if (!cards.length && !recent.length) {
+    if (!allUsageAlerts.length && !needs.length && !recent.length) {
       out.push(stateBox(t, {
-        icon: "mods/meherdr-tools/inbox.svg", title: "Nothing needs you",
-        body: "Agent notifications land here: blocked agents, finished work, and every conversation you can jump back to.",
-        action: "New space", id: "meherdr-inbox-new-space", onAction: () => run("space.new"), primary: true,
+        icon: "mods/meherdr-tools/inbox.svg", title: "All caught up",
+        body: "Notifications appear here when an agent needs you, finishes work, or hits ≥90% usage.",
       }));
     }
-    const summary = needs.length
-      ? `${needs.length} need${needs.length === 1 ? "s" : ""} you`
-      : working.length ? `${working.length} working` : "All caught up";
+    const notifCount = allUsageAlerts.length + needs.length;
+    const summary = notifCount
+      ? `${notifCount} notification${notifCount === 1 ? "" : "s"}`
+      : "All caught up";
     return v_flex().id("meherdr-inbox").size_full().min_h(0).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
         .child(svg("mods/meherdr-tools/inbox.svg").size(15).flex_none().text_color(t.muted))

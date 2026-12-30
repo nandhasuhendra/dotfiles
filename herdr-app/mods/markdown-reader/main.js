@@ -1,6 +1,6 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, Editor, EditorState, TextView } from "gpui-base";
-import { theme, props, focused, panes, spaces, home, appHome, window, readTextFile, exec, run, closeOverlay, shared, setShared, settings } from "herdr";
+import { theme, props, focused, panes, spaces, home, appHome, window, readTextFile, writeTextFile, exec, run, closeOverlay, shared, setShared, settings } from "herdr";
 import { indexMarkdown, listFolder } from "./files.js";
 import { clean, resolvePath, rankFiles, isMarkdown } from "./search.js";
 
@@ -480,6 +480,8 @@ export default class MarkdownReader extends View {
     this.mermaidCode = new Set();
     this.cachedDocText = null;
     this.cachedParts = [];
+    this.saving = false;
+    this.saveMsg = null;
 
     this.input = InputState.new({
       placeholder: "Search Markdown files or enter a path…",
@@ -516,7 +518,7 @@ export default class MarkdownReader extends View {
     const t = docPalette(this.docTheme);
     this.rawCode = EditorState.new({
       language: "markdown",
-      readonly: true,
+      readonly: false,
       value: this.content || "",
       syntax: {
         keyword: t.ansi5,
@@ -527,6 +529,39 @@ export default class MarkdownReader extends View {
         number: t.ansi1,
         constant: t.ansi6,
       },
+    });
+    this.rawCode.on("change", (_e, cx2) => {
+      if (this.saveMsg === "Saved") this.saveMsg = null;
+      cx2.notify();
+    });
+  }
+
+  isDirty() {
+    return Boolean(this.rawCode && this.loadedFile && this.rawCode.value() !== (this.content || ""));
+  }
+
+  saveDoc(cx) {
+    if (!this.rawCode || !this.loadedFile || this.saving) return;
+    if (this.on) { this.saveMsg = "Saving remote docs is not supported yet"; cx.notify(); return; }
+    const next = this.rawCode.value();
+    const expected = this.content;
+    const target = this.loadedFile;
+    this.saving = true;
+    this.saveMsg = "Saving…";
+    cx.notify();
+    cx.spawn(async cx2 => {
+      try {
+        await writeTextFile(target, next, expected);
+        this.content = next;
+        this.saveMsg = "Saved";
+        this.error = null;
+        this.scheduleMermaid(next, cx2);
+      } catch (e) {
+        this.saveMsg = "Save failed: " + String(e?.message || e).slice(0, 120);
+      } finally {
+        this.saving = false;
+        cx2.notify();
+      }
     });
   }
 
@@ -696,6 +731,8 @@ export default class MarkdownReader extends View {
           return;
         }
         changed = this.loadedFile !== absPath || this.content !== text;
+        // Never clobber unsaved inline edits during background silent polls.
+        if (silent && changed && this.viewMode === "raw" && this.isDirty()) return;
         this.content = text;
         this.loadedFile = absPath;
         this.error = null;
@@ -892,7 +929,10 @@ export default class MarkdownReader extends View {
                   .border_color(ui.border)
                   .bg(ui.background)
                   .child(this.btn("md-mode-preview", "Preview", ui, cx2 => this.setMode("preview", cx2), this.viewMode === "preview"))
-                  .child(this.btn("md-mode-raw", "Raw", ui, cx2 => this.setMode("raw", cx2), this.viewMode === "raw"))
+                  .child(this.btn("md-mode-raw", this.isDirty() ? "Edit •" : "Edit", ui, cx2 => this.setMode("raw", cx2), this.viewMode === "raw"))
+              )
+              .when(this.viewMode === "raw" && Boolean(this.loadedFile) && !this.on, el =>
+                el.child(this.btn("md-save", this.saving ? "Saving…" : (this.isDirty() ? "Save •" : "Save"), ui, cx2 => this.saveDoc(cx2), this.isDirty()))
               )
           )
           .child(
@@ -901,7 +941,7 @@ export default class MarkdownReader extends View {
               .items_center()
               .text_size(11)
               .text_color(ui.dim)
-              .child(div().flex_1().min_w(0).truncate().child(this.error ? this.error : `${this.base}`))
+              .child(div().flex_1().min_w(0).truncate().child(this.error ? this.error : this.saveMsg ? this.saveMsg : `${this.base}`))
               .child(
                 h_flex()
                   .flex_none()
@@ -981,7 +1021,15 @@ export default class MarkdownReader extends View {
       .when(!this.error && this.viewMode === "raw", el =>
         el.child(
           this.rawCode
-            ? Editor.new(this.rawCode).flex_1().min_h(0)
+            ? div().flex_1().min_h(0).flex().flex_col()
+                .on_key_down((e, cx2) => {
+                  const mod = e.modifiers?.platform || e.modifiers?.control;
+                  if (mod && String(e.key).toLowerCase() === "s") {
+                    cx2.stop_propagation();
+                    this.saveDoc(cx2);
+                  }
+                })
+                .child(Editor.new(this.rawCode).flex_1().min_h(0))
             : v_flex().flex_1().min_h(0).p(16).overflow_y_scrollbar().child(div().text_size(this.fontSize).text_color(t.foreground).child(docText))
         )
       )

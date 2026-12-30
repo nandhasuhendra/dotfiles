@@ -19,7 +19,7 @@ const PANELS = [
 ];
 const PANEL_IDS = PANELS.map((p) => p.id);
 
-function label(tab, lead, space) {
+function label(tab, lead, space, cwdCounts) {
   const prog = lead?.program?.name;
   if (tab.named && tab.name) return tab.name;
   if (lead?.program?.agent) {
@@ -30,11 +30,17 @@ function label(tab, lead, space) {
     if (telling) return live;
     const titles = shared("meherdr.titles");
     const cwd = lead.cwd || space?.folder;
-    if (titles && typeof titles === "object" && !space?.machine && cwd) {
+    const dupKey = cwd ? `${lead.program.key}:${cwd}` : null;
+    const isSharedCwd = dupKey && (cwdCounts?.get(dupKey) ?? 1) > 1;
+    // Only apply the cwd-keyed DB title when it uniquely identifies this tab;
+    // multiple agents in the same folder should never share one stale title.
+    if (titles && typeof titles === "object" && !space?.machine && cwd && !isSharedCwd) {
       const resolved = lead.program.key === "antigravity" ? titles.agy?.[cwd]
         : lead.program.key === "opencode" ? titles.opencode?.[cwd] : null;
       if (resolved) return resolved;
     }
+    if (lead?.name) return lead.name;
+    if (isSharedCwd && prog) return `${prog} · ${tab.position ?? tab.name ?? ""}`.trim();
   }
   if (lead?.name) return lead.name;
   return prog ?? "Terminal";
@@ -48,6 +54,7 @@ export default class Tabs extends View {
       return;
     }
     this.pressed = null;
+    this.hoverTab = null;
     this.scroll = ScrollHandle.new();
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
     this.shown = [];
@@ -213,15 +220,31 @@ export default class Tabs extends View {
     const tabWidth = Math.max(120, rowWidth - left - right - (showLabels ? 650 : 290) - (w?.buttons ? 96 : 0));
     const narrowTab = tabWidth < 145;
 
+    // Count how many tabs in this space share the same (agent, cwd) so DB titles
+    // are never duplicated across sibling agents in the same folder.
+    const cwdCounts = new Map();
+    for (const tab of shown) {
+      const lead = allPanes.find((p) => p.tab === tab.id && p.program?.agent) ?? allPanes.find((p) => p.tab === tab.id);
+      const cwd = lead?.cwd || space?.folder;
+      if (lead?.program?.agent && cwd) {
+        const k = `${lead.program.key}:${cwd}`;
+        cwdCounts.set(k, (cwdCounts.get(k) ?? 0) + 1);
+      }
+    }
+
     // Flat, seamless tab strip: crisp active background flush with top bar + thin bottom accent bar.
     const item = (c, i) => {
       const lead = allPanes.find((p) => p.tab === c.id && p.program?.agent) ?? allPanes.find((p) => p.tab === c.id);
       const program = lead?.program;
-      const name = label(c, lead, space);
+      const name = label(c, lead, space, cwdCounts);
       const ink = c.active ? t.foreground : t.muted;
       const squeeze = c.active && narrowTab;
+      const isDragging = this.pressed === c.id;
+      const isDropTarget = this.pressed && this.pressed !== c.id && this.hoverTab === c.id;
       return h_flex().id(`tab-${c.id}`).relative().h_full().px(squeeze ? 8 : 13).gap(squeeze ? 4 : 7).items_center().flex_none().text_size(12.2)
         .cursor_pointer()
+        .when(isDragging, (el) => el.opacity(0.55))
+        .when(isDropTarget, (el) => el.border_l(2).border_color(t.accent))
         .when(c.active, (el) => el.bg(t.background).font_medium().border_b(2).border_color(t.accent)
           .when(Number.isFinite(tabWidth), (tEl) => tEl.max_w(Math.max(0, tabWidth)).tooltip(name)))
         .when(!c.active, (el) => el.hover((s) => s.bg(t.hover)))
@@ -231,11 +254,27 @@ export default class Tabs extends View {
           if (i <= active) { this.scroll.scroll_to_item(active); cx.notify(); }
           this.measure(cx);
         })
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
-        .on_mouse_up("left", () => {
-          const from = this.pressed; this.pressed = null;
-          if (from && from !== c.id && shown.some((tab) => tab.id === from)) run("tab.move", { id: from, index: i + 1 });
-          else run("tab.select", { id: c.id });
+        .on_hover((hovered, cx) => {
+          if (hovered && this.pressed && this.hoverTab !== c.id) { this.hoverTab = c.id; cx.notify(); }
+          else if (!hovered && this.hoverTab === c.id) { this.hoverTab = null; cx.notify(); }
+        })
+        .on_mouse_down("left", (e, cx) => {
+          cx.stop_propagation();
+          this.pressed = c.id;
+          this.hoverTab = null;
+          if (e.click_count === 2) { this.pressed = null; run("tab.rename", { id: c.id }); }
+        })
+        .on_mouse_up("left", (_e, cx) => {
+          cx.stop_propagation();
+          const from = this.pressed;
+          this.pressed = null;
+          this.hoverTab = null;
+          if (from && from !== c.id && shown.some((tab) => tab.id === from)) {
+            run("tab.move", { id: from, index: i + 1 });
+          } else {
+            run("tab.select", { id: c.id });
+          }
+          cx.notify();
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
         .when(Boolean(program?.icon), (el) => el.child(div().flex_none().opacity(c.active ? 1 : 0.65)
@@ -354,8 +393,9 @@ export default class Tabs extends View {
         if (width > 0) setShared("meherdr.workW", Math.round(width / (settings().zoom || 1)));
         cx.notify();
       })
-      .on_window_mouse_move((e) => { if (e.pressed_button !== "left") this.pressed = null; })
-      .on_mouse_up("left", () => { this.pressed = null; })
+      .on_mouse_up("left", (_e, cx) => {
+        if (this.pressed || this.hoverTab) { this.pressed = null; this.hoverTab = null; cx.notify(); }
+      })
       .on_scroll_wheel((e, cx) => { this.wheel(e); this.measure(cx); })
       .when(Boolean(sidebar?.hidden), (el) => el.child(h_flex().mr(4).flex_none().items_center()
         .child(Button.new("restore-sidebar").size(28).flex_none().flex().items_center().justify_center().rounded(5)
