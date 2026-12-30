@@ -155,17 +155,18 @@ function selectableText(id, text, size, color) {
     .scrollable(false);
 }
 
-// Convert inline code backticks to bold so GPUI's global dark theme never paints
-// dark rectangles behind inline code in Light mode, while keeping full drag-select.
-function lightSafeInline(text) {
-  return String(text ?? "").replace(/`([^`]+)`/g, "**$1**");
+// In Light mode convert inline code backticks to bold so GPUI's global dark
+// theme never paints dark rectangles behind inline code. Dark mode keeps them.
+function formatInline(text, doc) {
+  const s = String(text ?? "");
+  return doc?.isLight ? s.replace(/`([^`]+)`/g, "**$1**") : s;
 }
 
-function renderInlineLight(text, doc, size, keyPrefix) {
-  return selectableText(keyPrefix, lightSafeInline(text), size, doc.foreground);
+function renderInline(text, doc, size, keyPrefix) {
+  return selectableText(keyPrefix, formatInline(text, doc), size, doc.foreground);
 }
 
-function renderLightMarkdown(markdown, doc, fontSize, keyPrefix) {
+function renderMarkdown(markdown, doc, fontSize, keyPrefix) {
   const lines = String(markdown || "").replace(/\r\n/g, "\n").split("\n");
   const blocks = [];
   let i = 0;
@@ -237,7 +238,7 @@ function renderLightMarkdown(markdown, doc, fontSize, keyPrefix) {
           .mt(lvl <= 2 ? 14 : 10)
           .mb(4)
           .when(lvl <= 2, el => el.pb(4).border_b(1).border_color(doc.border))
-          .child(selectableText(`${keyPrefix}-h-${k}`, `**${text}**`, sz, "#4c4f69"))
+          .child(selectableText(`${keyPrefix}-h-${k}`, `**${text}**`, sz, doc.foreground))
       );
       i++;
       k++;
@@ -291,7 +292,7 @@ function renderLightMarkdown(markdown, doc, fontSize, keyPrefix) {
                       .min_w(0)
                       .px(10)
                       .py(7)
-                      .child(selectableText(`${keyPrefix}-td-${k}-${ri}-${ci}`, lightSafeInline(row[ci] ?? ""), Math.max(11, fontSize - 1), doc.foreground))
+                      .child(selectableText(`${keyPrefix}-td-${k}-${ri}-${ci}`, formatInline(row[ci] ?? "", doc), Math.max(11, fontSize - 1), doc.foreground))
                   )
                 )
             )
@@ -318,7 +319,7 @@ function renderLightMarkdown(markdown, doc, fontSize, keyPrefix) {
           .bg(doc.chrome)
           .border_l(3)
           .border_color(doc.ansi5)
-          .child(div().flex_1().min_w(0).child(selectableText(`${keyPrefix}-q-${k}`, lightSafeInline(qLines.join(" ")), fontSize, doc.muted)))
+          .child(div().flex_1().min_w(0).child(selectableText(`${keyPrefix}-q-${k}`, formatInline(qLines.join(" "), doc), fontSize, doc.muted)))
       );
       k++;
       continue;
@@ -338,7 +339,7 @@ function renderLightMarkdown(markdown, doc, fontSize, keyPrefix) {
           .gap(8)
           .items_start()
           .child(div().flex_none().text_size(fontSize).text_color(doc.muted).child(marker))
-          .child(div().flex_1().min_w(0).child(renderInlineLight(text, doc, fontSize, `${keyPrefix}-li-${k}`)))
+          .child(div().flex_1().min_w(0).child(renderInline(text, doc, fontSize, `${keyPrefix}-li-${k}`)))
       );
       i++;
       k++;
@@ -361,7 +362,7 @@ function renderLightMarkdown(markdown, doc, fontSize, keyPrefix) {
       div()
         .my(4)
         .w_full()
-        .child(renderInlineLight(pLines.join(" "), doc, fontSize, `${keyPrefix}-p-${k}`))
+        .child(renderInline(pLines.join(" "), doc, fontSize, `${keyPrefix}-p-${k}`))
     );
     k++;
   }
@@ -1009,14 +1010,12 @@ export default class MarkdownReader extends View {
               parts.map((part, idx) =>
                 part.type === "mermaid"
                   ? this.renderMermaidBlock(part, doc, cx)
-                  : doc.isLight
-                    ? renderLightMarkdown(part.text, doc, this.fontSize, `lm-${idx}`)
-                    : TextView.markdown("reader-document-" + (this.loadedFile || "welcome") + "-" + this.docTheme + "-" + idx, part.text)
-                        .w_full()
-                        .text_size(this.fontSize)
-                        .text_color(doc.foreground)
-                        .selectable(true)
-                        .scrollable(false)
+                  : renderMarkdown(
+                      part.text,
+                      doc,
+                      this.fontSize,
+                      `md-${this.loadedFile || "welcome"}-${this.docTheme}-${idx}`
+                    )
               )
             )
         )
