@@ -325,6 +325,43 @@ function renderMarkdown(markdown, doc, fontSize, keyPrefix) {
       continue;
     }
 
+    // Task list item (- [ ] / - [x])
+    const taskMatch = line.match(/^(\s*)[-*+]\s+\[([ xX])\]\s+(.*)$/);
+    if (taskMatch) {
+      const indent = Math.min(4, Math.floor(taskMatch[1].length / 2)) * 16;
+      const checked = taskMatch[2].toLowerCase() === "x";
+      const text = taskMatch[3];
+      blocks.push(
+        h_flex()
+          .pl(8 + indent)
+          .py(2.5)
+          .gap(8)
+          .items_start()
+          .child(
+            h_flex()
+              .mt(Math.max(1, Math.round((fontSize - 11) / 2)))
+              .size(14)
+              .flex_none()
+              .items_center()
+              .justify_center()
+              .rounded(3.5)
+              .border_1()
+              .border_color(checked ? doc.ansi2 : doc.border)
+              .bg(checked ? doc.ansi2 : doc.background)
+              .when(checked, el => el.child(div().text_size(9.5).font_bold().text_color("#eff1f5").child("✓")))
+          )
+          .child(
+            div()
+              .flex_1()
+              .min_w(0)
+              .child(selectableText(`${keyPrefix}-task-${k}`, formatInline(text, doc), fontSize, checked ? doc.muted : doc.foreground))
+          )
+      );
+      i++;
+      k++;
+      continue;
+    }
+
     // List item (unordered / ordered)
     const ulMatch = line.match(/^(\s*)[-*+]\s+(.*)$/);
     const olMatch = line.match(/^(\s*)(\d+\.)\s+(.*)$/);
