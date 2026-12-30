@@ -447,10 +447,10 @@ function threadCard(t, card, opts = {}) {
     .when(!dotColor && status !== "working" && Boolean(timeText), (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).opacity(0.7).child(timeText)));
 
   return h_flex().id(`meherdr-thread-${tab.id}`).relative().flex_none().h(tree ? 26 : 28).items_center()
-    .when(tree, (el) => el.pl(30).pr(2)
-      // Smooth rounded L-shaped tree connector (matching Coordinator style)
-      .when(!isLast, (x) => x.child(div().absolute().left(16).top(0).w(1.5).h("100%").bg(t.border)))
-      .child(div().absolute().left(16).top(0).w(12).h(14).border_l(1.5).border_b(1.5).border_color(t.border).rounded_bl(5)))
+    .when(tree, (el) => el.pl(42).pr(2)
+      // Smooth rounded L-shaped tree connector aligned under the monogram tile
+      .when(!isLast, (x) => x.child(div().absolute().left(28).top(0).w(1.5).h("100%").bg(t.border)))
+      .child(div().absolute().left(28).top(0).w(12).h(14).border_l(1.5).border_b(1.5).border_color(t.border).rounded_bl(5)))
     .when(!tree, (el) => el.px(2))
     .cursor_pointer()
     .tooltip(tipParts.join(" · "))
@@ -465,22 +465,36 @@ function spaceGroupRow(t, space, group, color, folded, onToggleFold) {
   const hasDone = !hasBlocked && group.some((c) => c.status === "done" && !c.dismissed);
   const hasWorking = !hasBlocked && !hasDone && group.some((c) => c.status === "working");
   const countColor = hasBlocked ? t.blocked : hasDone ? t.done : hasWorking ? t.working : color;
-  return h_flex().id(`meherdr-space-${space.id}`).h(34).flex_none().px(7).mt(5).gap(8).items_center().rounded(7).cursor_pointer()
+  const branch = space.branch || group.find((c) => c.lead?.branch)?.lead?.branch || null;
+  const chevron = folded ? "mods/workspace-chrome/chevron-right.svg" : "mods/workspace-chrome/chevron-down.svg";
+  return h_flex().id(`meherdr-space-${space.id}`).min_h(branch ? 40 : 34).flex_none().px(6).py(4).mt(5).gap(7).items_center().rounded(7).cursor_pointer()
     .when(space.active || activeInSpace, (el) => el.bg(hexAlpha(t.selected, "cc")))
     .when(!(space.active || activeInSpace), (el) => el.hover((s) => s.bg(t.hover)))
-    .on_click(() => run("space.select", { id: space.id }))
+    .on_click((_e, cx) => {
+      if (space.active || activeInSpace) {
+        onToggleFold(space.id, cx);
+      } else {
+        if (folded) onToggleFold(space.id, cx);
+        run("space.select", { id: space.id });
+      }
+    })
     .on_mouse_down("right", (e, cx) => rightClickSpace(space, e, cx))
-    .child(h_flex().id(`meherdr-fold-${space.id}`).size(20).flex_none().items_center().justify_center().rounded(4)
+    .child(h_flex().id(`meherdr-fold-${space.id}`).h(22).flex_none().gap(3).items_center().rounded(4)
       .cursor_pointer().tooltip(folded ? "Expand space" : "Collapse space")
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); onToggleFold(space.id, cx); })
+      .child(svg(chevron).size(10).flex_none().text_color(t.dim))
       .child(spaceTile(space.name, color, 18)))
-    .child(div().min_w(0).truncate().text_size(12.6).font_medium()
-      .text_color(space.active || activeInSpace ? t.foreground : t.muted)
-      .child(space.name))
-    .child(div().flex_none().text_size(11.2).font_medium().text_color(countColor).child(String(group.length)))
-    .when(Boolean(space.machine), (el) => el.child(svg("mods/workspace-chrome/server.svg").size(10).flex_none().text_color(t.dim)))
-    .child(div().flex_1())
+    .child(v_flex().flex_1().min_w(0).gap(1.5)
+      .child(h_flex().gap(6).items_center().min_w(0)
+        .child(div().min_w(0).truncate().text_size(12.6).font_medium()
+          .text_color(space.active || activeInSpace ? t.foreground : t.muted)
+          .child(space.name))
+        .child(div().flex_none().text_size(11.2).font_medium().text_color(countColor).child(String(group.length)))
+        .when(Boolean(space.machine), (el) => el.child(svg("mods/workspace-chrome/server.svg").size(10).flex_none().text_color(t.dim))))
+      .when(Boolean(branch), (el) => el.child(h_flex().gap(4).items_center().min_w(0)
+        .child(svg("mods/workspace-chrome/branch.svg").size(9.5).flex_none().text_color(t.dim))
+        .child(div().min_w(0).truncate().text_size(10.2).text_color(t.dim).child(branch)))))
     .when(hasBlocked, (el) => el.child(div().h(17).px(6).rounded(4).flex_none().flex().items_center().justify_center()
       .bg(hexAlpha(t.blocked, "28")).text_color(t.blocked).text_size(9.5).font_semibold().child("Needs you")))
     .when(hasDone && !hasBlocked, (el) => el.child(div().size(6).rounded_full().flex_none().bg(t.done)))
@@ -518,7 +532,8 @@ export default class MeherdrSide extends View {
     this.part = props()?.part ?? "top";
     this.titles = null;
     this.loadingTitles = false;
-    this.folded = new Set();
+    const savedFolded = shared("meherdr.folded");
+    this.folded = new Set(Array.isArray(savedFolded) ? savedFolded : []);
     if (checking()) return;
     if (this.part === "list") {
       this.refreshTitles(cx);
@@ -678,6 +693,7 @@ export default class MeherdrSide extends View {
     const toggleFold = (spaceId, cx) => {
       if (this.folded.has(spaceId)) this.folded.delete(spaceId);
       else this.folded.add(spaceId);
+      setShared("meherdr.folded", [...this.folded]);
       cx.notify();
     };
 
