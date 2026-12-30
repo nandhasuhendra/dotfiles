@@ -232,30 +232,41 @@ function harnessTitle(lead, space, titles) {
   return null;
 }
 
+function stripAgentPrefix(title, prog) {
+  let s = String(title ?? "").trim();
+  if (!s) return "";
+  const known = /^(?:antigravity(?:\s+cli)?|agy|opencode(?:\s+cli)?|codex(?:\s+cli)?|claude(?:\s+code)?|gemini(?:\s+cli)?|cursor|copilot|grok|omp|pi)\s*[·\-–—:|]\s*/i;
+  s = s.replace(known, "");
+  if (prog) {
+    const esc = String(prog).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    s = s.replace(new RegExp(`^${esc}\\s*[·\\-–—:|]\\s*`, "i"), "");
+  }
+  return s.trim();
+}
+
 function conversationTitle(tab, lead, space, titles, cwdCounts) {
   const prog = lead?.program?.name;
-  if (tab?.named && tab.name) return tab.name;
+  if (tab?.named && tab.name) return stripAgentPrefix(tab.name, prog) || tab.name;
   if (lead?.program?.agent) {
     const live = clean(lead.title);
     const strippedPath = (lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, "");
     const isPath = /^[~/]|^[A-Za-z]:\\/.test(strippedPath);
     const generic = new Set(["agy", "antigravity", "opencode", "codex", "claude", "claude-code", "cursor", "copilot", "grok", "omp", "pi"]);
     const telling = live && live !== lead.terminal && live !== prog && !isPath && !live.includes("@") && !generic.has(live.toLowerCase());
-    if (telling) return live;
+    if (telling) return stripAgentPrefix(live, prog) || live;
     const cwd = lead.cwd || space?.folder;
     const dupKey = cwd ? `${space?.id}:${lead.program.key}:${cwd}` : null;
     const isSharedCwd = dupKey && (cwdCounts?.get(dupKey) ?? 1) > 1;
     // Only use cwd-keyed DB titles when unique to one tab in this space.
     if (!isSharedCwd) {
       const fromDb = harnessTitle(lead, space, titles);
-      if (fromDb) return fromDb;
+      if (fromDb) return stripAgentPrefix(fromDb, prog) || fromDb;
     }
-    if (lead?.name) return lead.name;
-    if (isSharedCwd && prog) return `${prog} · ${tab.position ?? tab.name ?? ""}`.trim();
+    if (lead?.name) return stripAgentPrefix(lead.name, prog) || lead.name;
+    if (isSharedCwd) return tab.position ? `Tab ${tab.position}` : (tab.name || "Session");
   }
-  if (lead?.name) return lead.name;
-  if (prog) return prog;
-  return tab?.name ?? "Terminal";
+  if (lead?.name) return stripAgentPrefix(lead.name, prog) || lead.name;
+  return tab?.name || prog || "Terminal";
 }
 
 function age(ms) {

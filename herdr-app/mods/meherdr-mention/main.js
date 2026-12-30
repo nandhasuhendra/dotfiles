@@ -53,6 +53,18 @@ async function copyToClipboard(text) {
   return exec("sh", ["-c", 'if command -v wl-copy >/dev/null 2>&1; then printf %s "$1" | wl-copy; elif command -v xclip >/dev/null 2>&1; then printf %s "$1" | xclip -selection clipboard; elif command -v xsel >/dev/null 2>&1; then printf %s "$1" | xsel --clipboard --input; else exit 1; fi', "sh", text], { timeout: 5000 });
 }
 
+function stripAgentPrefix(title, prog) {
+  let s = String(title ?? "").trim();
+  if (!s) return "";
+  const known = /^(?:antigravity(?:\s+cli)?|agy|opencode(?:\s+cli)?|codex(?:\s+cli)?|claude(?:\s+code)?|gemini(?:\s+cli)?|cursor|copilot|grok|omp|pi)\s*[·\-–—:|]\s*/i;
+  s = s.replace(known, "");
+  if (prog) {
+    const esc = String(prog).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    s = s.replace(new RegExp(`^${esc}\\s*[·\\-–—:|]\\s*`, "i"), "");
+  }
+  return s.trim();
+}
+
 function allTargets() {
   const allSpaces = spaces();
   const allPanes = panes();
@@ -75,7 +87,7 @@ function allTargets() {
         title = lead.program.key === "antigravity" ? titles.agy?.[cwd]
           : lead.program.key === "opencode" ? titles.opencode?.[cwd] : "";
       }
-      if (!title) title = `${prog} · ${tab.position ?? tab.name ?? term}`;
+      title = stripAgentPrefix(title, prog) || (tab.position ? `Tab ${tab.position}` : (tab.name || term));
       out.push({
         terminal: term,
         tabId: tab.id,

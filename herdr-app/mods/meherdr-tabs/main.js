@@ -19,15 +19,27 @@ const PANELS = [
 ];
 const PANEL_IDS = PANELS.map((p) => p.id);
 
+function stripAgentPrefix(title, prog) {
+  let s = String(title ?? "").trim();
+  if (!s) return "";
+  const known = /^(?:antigravity(?:\s+cli)?|agy|opencode(?:\s+cli)?|codex(?:\s+cli)?|claude(?:\s+code)?|gemini(?:\s+cli)?|cursor|copilot|grok|omp|pi)\s*[·\-–—:|]\s*/i;
+  s = s.replace(known, "");
+  if (prog) {
+    const esc = String(prog).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    s = s.replace(new RegExp(`^${esc}\\s*[·\\-–—:|]\\s*`, "i"), "");
+  }
+  return s.trim();
+}
+
 function label(tab, lead, space, cwdCounts) {
   const prog = lead?.program?.name;
-  if (tab.named && tab.name) return tab.name;
+  if (tab.named && tab.name) return stripAgentPrefix(tab.name, prog) || tab.name;
   if (lead?.program?.agent) {
     const live = clean(lead.title);
     const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
     const generic = new Set(["agy", "antigravity", "opencode", "codex", "claude", "claude-code", "cursor", "copilot", "grok", "omp", "pi"]);
     const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && !generic.has(live.toLowerCase());
-    if (telling) return live;
+    if (telling) return stripAgentPrefix(live, prog) || live;
     const titles = shared("meherdr.titles");
     const cwd = lead.cwd || space?.folder;
     const dupKey = cwd ? `${lead.program.key}:${cwd}` : null;
@@ -37,13 +49,13 @@ function label(tab, lead, space, cwdCounts) {
     if (titles && typeof titles === "object" && !space?.machine && cwd && !isSharedCwd) {
       const resolved = lead.program.key === "antigravity" ? titles.agy?.[cwd]
         : lead.program.key === "opencode" ? titles.opencode?.[cwd] : null;
-      if (resolved) return resolved;
+      if (resolved) return stripAgentPrefix(resolved, prog) || resolved;
     }
-    if (lead?.name) return lead.name;
-    if (isSharedCwd && prog) return `${prog} · ${tab.position ?? tab.name ?? ""}`.trim();
+    if (lead?.name) return stripAgentPrefix(lead.name, prog) || lead.name;
+    if (isSharedCwd) return tab.position ? `Tab ${tab.position}` : (tab.name || "Session");
   }
-  if (lead?.name) return lead.name;
-  return prog ?? "Terminal";
+  if (lead?.name) return stripAgentPrefix(lead.name, prog) || lead.name;
+  return tab.name || prog || "Terminal";
 }
 
 export default class Tabs extends View {
