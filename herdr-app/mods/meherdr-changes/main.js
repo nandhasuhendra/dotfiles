@@ -50,11 +50,56 @@ function diffRows(lines) {
     const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
     if (match) { old = +match[1]; next = +match[2]; return { kind: "@", text: line }; }
     const kind = line[0];
-    if (kind === "-") return { kind, number: old++, text: untab(line.slice(1)) || " " };
-    if (kind === "+") return { kind, number: next++, text: untab(line.slice(1)) || " " };
-    if (kind === " ") { old++; return { kind, number: next++, text: untab(line.slice(1)) || " " }; }
+    if (kind === "-") { const n = old++; return { kind, number: n, oldNumber: n, text: untab(line.slice(1)) || " " }; }
+    if (kind === "+") { const n = next++; return { kind, number: n, newNumber: n, text: untab(line.slice(1)) || " " }; }
+    if (kind === " ") { const o = old++; const n = next++; return { kind, number: n, oldNumber: o, newNumber: n, text: untab(line.slice(1)) || " " }; }
     return { kind: "", text: line };
   });
+}
+
+function sideBySideRows(rows) {
+  const out = [];
+  let i = 0;
+  while (i < rows.length) {
+    const r = rows[i];
+    if (r.kind === "@") {
+      out.push({ kind: "@", text: r.text });
+      i++;
+      continue;
+    }
+    if (r.kind === " ") {
+      out.push({
+        kind: "pair",
+        left: { kind: " ", number: r.oldNumber, text: r.text },
+        right: { kind: " ", number: r.newNumber, text: r.text },
+      });
+      i++;
+      continue;
+    }
+    if (r.kind === "-" || r.kind === "+") {
+      const dels = [];
+      const adds = [];
+      while (i < rows.length && (rows[i].kind === "-" || rows[i].kind === "+")) {
+        if (rows[i].kind === "-") dels.push(rows[i]);
+        else adds.push(rows[i]);
+        i++;
+      }
+      const len = Math.max(dels.length, adds.length);
+      for (let j = 0; j < len; j++) {
+        const d = dels[j];
+        const a = adds[j];
+        out.push({
+          kind: "pair",
+          left: d ? { kind: "-", number: d.oldNumber, text: d.text } : null,
+          right: a ? { kind: "+", number: a.newNumber, text: a.text } : null,
+        });
+      }
+      continue;
+    }
+    out.push({ kind: "info", text: r.text });
+    i++;
+  }
+  return out;
 }
 
 // Fast repo discovery script (runs on local or remote machine via exec).
@@ -135,8 +180,11 @@ export default class MeherdrChanges extends View {
     this.openRepo = null;
     this.openFile = null;
     this.rows = [];
+    this.splitRows = [];
     this.longest = 0;
+    this.splitLongest = 0;
     this.gutterChars = 4;
+    this.diffMode = shared("meherdr.diffMode") === "split" ? "split" : "unified";
     this.message = "";
     this.typing = false;
     this.loading = false;
@@ -422,8 +470,25 @@ export default class MeherdrChanges extends View {
 
   setLines(lines) {
     this.rows = diffRows(lines);
+    this.splitRows = sideBySideRows(this.rows);
     this.longest = Math.max(0, ...this.rows.map((row) => displayColumns(row.text)));
-    this.gutterChars = Math.max(4, String(Math.max(0, ...this.rows.map((row) => row.number ?? 0))).length);
+    this.splitLongest = Math.max(
+      0,
+      ...this.splitRows.map((row) =>
+        row.kind === "pair"
+          ? Math.max(row.left ? displayColumns(row.left.text) : 0, row.right ? displayColumns(row.right.text) : 0)
+          : displayColumns(row.text || "")
+      )
+    );
+    this.gutterChars = Math.max(4, String(Math.max(0, ...this.rows.map((row) => Math.max(row.number ?? 0, row.oldNumber ?? 0, row.newNumber ?? 0)))).length);
+  }
+
+  setDiffMode(mode, cx) {
+    const next = mode === "split" ? "split" : "unified";
+    if (this.diffMode === next) return;
+    this.diffMode = next;
+    setShared("meherdr.diffMode", next);
+    cx.notify();
   }
 
   pick(repo, file, cx) {
@@ -520,6 +585,34 @@ export default class MeherdrChanges extends View {
       .when(kind === "-", (e) => e.bg(t.ansi1 + "18"))
       .child(div().w(this.gutter(size)).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
       .child(div().flex_1().min_w(0).truncate().child(text));
+  }
+
+  splitDiffCell(side, t, size, isLeft) {
+    const g = this.gutter(size);
+    if (!side) {
+      return h_flex().flex_1().min_w(0).h_full().gap(8).px(6)
+        .when(isLeft, (e) => e.border_r(1).border_color(t.border))
+        .bg(t.raised + "55");
+    }
+    return h_flex().flex_1().min_w(0).h_full().gap(8).px(6)
+      .when(isLeft, (e) => e.border_r(1).border_color(t.border))
+      .when(side.kind === "+", (e) => e.bg(t.ansi2 + "18"))
+      .when(side.kind === "-", (e) => e.bg(t.ansi1 + "18"))
+      .child(div().w(g).flex_none().text_right().text_color(t.dim).child(side.number === undefined ? "" : String(side.number)))
+      .child(div().flex_1().min_w(0).truncate().child(side.text));
+  }
+
+  splitDiffRow(row, t, size) {
+    const height = rowHeight(size);
+    if (row.kind === "@") {
+      return div().w_full().px(12).h(height).flex_none().truncate().bg(t.raised).text_color(t.dim).child(row.text);
+    }
+    if (row.kind === "info") {
+      return div().w_full().px(12).h(height).flex_none().truncate().text_color(t.dim).child(row.text);
+    }
+    return h_flex().w_full().h(height).flex_none()
+      .child(this.splitDiffCell(row.left, t, size, true))
+      .child(this.splitDiffCell(row.right, t, size, false));
   }
 
   renderRepoList(t) {
@@ -642,14 +735,39 @@ export default class MeherdrChanges extends View {
       .child(div().flex_1().min_h(80).max_h(260).relative().border_b(1).border_color(t.border)
         .child(v_flex().id("meherdr-changes-list").absolute().inset_0().overflow_y_scroll().p(6).gap(2).children(items))
         .child(Scrollbar.vertical("meherdr-changes-list").absolute().inset_0()))
-      .when(Boolean(this.openRepo && this.openFile), (el) => el.child(h_flex().h(26).flex_none().px(10).gap(6).items_center().bg(t.raised).border_b(1).border_color(t.border)
+      .when(Boolean(this.openRepo && this.openFile), (el) => el.child(h_flex().h(28).flex_none().px(10).gap(6).items_center().bg(t.raised).border_b(1).border_color(t.border)
         .when(multi, (x) => x.child(div().px(5).py(1).rounded(4).bg(t.selected).text_size(10).font_medium().text_color(t.foreground).child(repoLabel(this.openRepo))))
-        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(this.openFile.path))))
+        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(this.openFile.path))
+        .child(h_flex().flex_none().p(1.5).gap(1).rounded(5).border_1().border_color(t.border).bg(t.background)
+          .child(h_flex().id("meherdr-diff-unified").h(18).px(6).items_center().rounded(3.5).cursor_pointer().text_size(10)
+            .when(this.diffMode !== "split", (x) => x.bg(t.selected).text_color(t.foreground).font_medium())
+            .when(this.diffMode === "split", (x) => x.text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
+            .tooltip("Unified diff")
+            .on_click((_e, cx) => this.setDiffMode("unified", cx))
+            .child("Unified"))
+          .child(h_flex().id("meherdr-diff-split").h(18).px(6).items_center().rounded(3.5).cursor_pointer().text_size(10)
+            .when(this.diffMode === "split", (x) => x.bg(t.selected).text_color(t.foreground).font_medium())
+            .when(this.diffMode !== "split", (x) => x.text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
+            .tooltip("Side-by-side diff")
+            .on_click((_e, cx) => this.setDiffMode("split", cx))
+            .child("Split")))))
       .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
         .child(div().id("meherdr-changes-diff-x").size_full().overflow_x_scrollbar()
-          .child(div().w_full().min_w(Math.max(300, this.longest * charWidth(size) + this.gutter(size) + 20)).h_full()
-            .child(v_virtual_list("meherdr-changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
-              (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size))).size_full())))
+          .child(div()
+            .w_full()
+            .min_w(
+              this.diffMode === "split"
+                ? Math.max(520, (this.splitLongest * charWidth(size) + this.gutter(size) + 28) * 2)
+                : Math.max(300, this.longest * charWidth(size) + this.gutter(size) + 20)
+            )
+            .h_full()
+            .child(
+              this.diffMode === "split"
+                ? v_virtual_list("meherdr-changes-diff", this.splitRows.length, rowHeight(size), (i) => `s${i}`,
+                    (range) => this.splitRows.slice(range.start, range.end).map((row) => this.splitDiffRow(row, t, size))).size_full()
+                : v_virtual_list("meherdr-changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
+                    (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size))).size_full()
+            )))
         .child(Scrollbar.vertical("meherdr-changes-diff").viewport_from_layout().absolute().inset_0())
         .when(!this.openFile && totalFiles > 0, (e) => e.child(div().absolute().top(8).px(12).text_size(11).text_color(t.dim).child("Select a file to view its diff"))))
       .when(Boolean(this.note), (e) => e.child(div().px(10).py(6).text_size(11).text_color(t.ansi1).child(this.note)))

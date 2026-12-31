@@ -310,8 +310,15 @@ export default class MeherdrTools extends View {
     this.range = "30d";
     this.breakdown = "model";
     this.usage = null;
+    this.usageLoading = false;
+    this.usageLoaded = false;
+    this.usageLoadedAt = 0;
+    this.usageReq = 0;
     this.limits = null;
     this.limitsLoading = false;
+    this.limitsLoadedAt = 0;
+    this.limitsReq = 0;
+    this.limitsError = null;
     this.searchInput = null;
     this.searchState = "idle";
     this.searchQuery = "";
@@ -341,17 +348,29 @@ export default class MeherdrTools extends View {
 
   tick(cx) {
     if (checking() || !window()?.visible) return;
-    if (!this.active() || this.loading) return;
+    if (!this.active()) return;
+    if (this.part === "usage") {
+      if (this.usageLoading || this.limitsLoading) return;
+      if (Date.now() - this.loadedAt < 55000) return;
+      this.refreshUsage(cx);
+      return;
+    }
+    if (this.loading) return;
     if (Date.now() - this.loadedAt < 55000) return;
-    if (this.part === "usage") this.refreshUsage(cx);
-    else this.refreshGh(cx);
+    this.refreshGh(cx);
   }
 
   maybeActivate(cx) {
-    if (checking() || !this.active() || this.loading) return;
+    if (checking() || !this.active()) return;
+    if (this.part === "usage") {
+      if (this.usageLoading || this.limitsLoading) return;
+      if (Date.now() - this.loadedAt < 55000) return;
+      this.refreshUsage(cx);
+      return;
+    }
+    if (this.loading) return;
     if (Date.now() - this.loadedAt < 55000) return;
-    if (this.part === "usage") this.refreshUsage(cx);
-    else this.refreshGh(cx);
+    this.refreshGh(cx);
   }
 
   openExternal(url) {
@@ -627,27 +646,27 @@ export default class MeherdrTools extends View {
 
   // ---- Usage ----
 
-  refreshUsage(cx) {
-    if (checking() || this.loading) return;
+  refreshUsage(cx, opts = {}) {
+    if (checking()) return;
+    const force = Boolean(opts.force);
+    if (!force && (this.usageLoading || this.limitsLoading)) return;
+    const uReq = ++this.usageReq;
+    const lReq = ++this.limitsReq;
+    this.usageLoading = true;
+    this.limitsLoading = true;
     this.loading = true;
     this.error = null;
-    const req = ++this.req;
+    this.limitsError = null;
+    cx.notify();
+
+    // Run usage_scan.py independently so Cost/Tokens update quickly (~1s)
+    // without waiting for live quota CLI calls (which can take 5-30s).
     cx.spawn(async (cx) => {
       try {
         const py = await pythonCommand();
-        const [uRes, lRes] = await Promise.all([
-          exec(py.cmd, [...py.prefix, appHome() + "/mods/meherdr-tools/usage_scan.py"], { timeout: 45000 }).catch((e) => ({ code: -1, stderr: String(e?.message ?? e) })),
-          exec(py.cmd, [...py.prefix, "-c", LIMITS_SCRIPT], { timeout: 35000 }).catch(() => ({ code: -1, stdout: "" })),
-        ]);
-        if (req !== this.req) return;
-        // Parse limits independently so live quotas and alert clearing still run
-        // even if usage_scan.py finds no local history or fails.
-        if (lRes.code === 0 && lRes.stdout?.trim()) {
-          try {
-            const lp = JSON.parse(lRes.stdout.trim());
-            if (lp && lp.ok) this.limits = lp;
-          } catch { /* ignore limits parse error */ }
-        }
+        const uRes = await exec(py.cmd, [...py.prefix, appHome() + "/mods/meherdr-tools/usage_scan.py"], { timeout: 45000 })
+          .catch((e) => ({ code: -1, stderr: String(e?.message ?? e) }));
+        if (uReq !== this.usageReq) return;
         let nextUsage = null;
         let nextError = null;
         if (uRes.code !== 0) {
@@ -664,15 +683,57 @@ export default class MeherdrTools extends View {
         }
         this.usage = nextUsage;
         this.error = nextError;
+        this.usageLoaded = true;
+        this.usageLoadedAt = Date.now();
         this.loaded = true;
+        this.loadedAt = this.usageLoadedAt;
         this.evaluateUsageAlert(this.usage, this.limits);
       } catch (e) {
-        if (req !== this.req) return;
+        if (uReq !== this.usageReq) return;
         this.error = String(e?.message ?? e);
       } finally {
-        if (req === this.req) {
-          this.loading = false;
-          this.loadedAt = Date.now();
+        if (uReq === this.usageReq) {
+          this.usageLoading = false;
+          this.loading = this.usageLoading || this.limitsLoading;
+        }
+        cx.notify();
+      }
+    });
+
+    // Run LIMITS_SCRIPT independently so slow or failing quota checks never block Cost/Tokens.
+    cx.spawn(async (cx) => {
+      try {
+        const py = await pythonCommand();
+        const lRes = await exec(py.cmd, [...py.prefix, "-c", LIMITS_SCRIPT], { timeout: 35000 })
+          .catch((e) => ({ code: -1, stdout: "", stderr: String(e?.message ?? e) }));
+        if (lReq !== this.limitsReq) return;
+        if (lRes.code === 0 && lRes.stdout?.trim()) {
+          try {
+            const lp = JSON.parse(lRes.stdout.trim());
+            if (lp && lp.ok) {
+              this.limits = lp;
+              this.limitsError = null;
+            } else {
+              this.limitsError = String(lp?.error ?? "Could not read live quota limits.");
+            }
+          } catch {
+            this.limitsError = "Could not parse live quota limits response.";
+          }
+        } else {
+          const msg = (lRes.stderr || lRes.stdout || "").trim().split("\n").pop();
+          this.limitsError = msg || "Could not refresh live quota limits.";
+        }
+        this.limitsLoadedAt = Date.now();
+        this.loaded = true;
+        this.loadedAt = Math.max(this.loadedAt, this.limitsLoadedAt);
+        this.evaluateUsageAlert(this.usage, this.limits);
+      } catch (e) {
+        if (lReq !== this.limitsReq) return;
+        this.limitsError = String(e?.message ?? e);
+      } finally {
+        if (lReq === this.limitsReq) {
+          this.limitsLoading = false;
+          this.loading = this.usageLoading || this.limitsLoading;
         }
         cx.notify();
       }
@@ -1051,7 +1112,7 @@ export default class MeherdrTools extends View {
           })));
       }
     } else {
-      const errMsg = String(errs[0]?.message || "");
+      const errMsg = String(errs[0]?.message || this.limitsError || "");
       const needsLogin = /sign in|login|auth/i.test(errMsg);
       out.push(v_flex().flex_none().mx(14).mt(14).p(14).gap(8).rounded(10).bg(t.raised).border_1().border_color(t.border)
         .child(h_flex().gap(7).items_center()
@@ -1062,7 +1123,7 @@ export default class MeherdrTools extends View {
             ? `${errMsg} — run \`agy login\` once in your terminal; after that, Herdr calls \`agy usage --json\` automatically.`
             : (errMsg || "Run `agy login` once in your terminal to enable automatic Antigravity quota limits.")))
         .child(h_flex().pt(2).gap(6).items_center()
-          .child(button(t, "meherdr-limits-retry", "Retry", (_e, cx) => this.refreshUsage(cx)))));
+          .child(button(t, "meherdr-limits-retry", "Retry", (_e, cx) => this.refreshUsage(cx, { force: true })))));
     }
 
     // 24h budget per provider (only when enabled)
@@ -1216,17 +1277,19 @@ export default class MeherdrTools extends View {
   renderUsage(cx, t) {
     this.maybeActivate(cx);
     const inSearch = this.mode === "usages";
+    const isRefreshing = this.usageLoading || this.limitsLoading;
+    const modeLoading = this.mode === "limits" ? (this.limitsLoading && !this.limits) : (this.usageLoading && !this.usageLoaded);
     const head = v_flex().flex_none().border_b(1).border_color(t.border)
       .child(h_flex().h(38).px(12).gap(8).items_center()
         .child(svg("mods/meherdr-tools/usage.svg").size(15).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_medium().text_color(t.foreground)
           .child(inSearch ? "Find usages" : "Usage"))
-        .when(!inSearch && this.loading && this.loaded, (el) => el.child(spinner(t, 12)))
+        .when(!inSearch && isRefreshing && this.loaded, (el) => el.child(spinner(t, 12)))
         .child(iconButton(t, "meherdr-usage-search-toggle", "mods/workspace-chrome/search.svg", inSearch ? "Back to Usage" : "Find usages", (_e, cx) => {
           this.mode = inSearch ? "cost" : "usages";
           cx.notify();
         }, { active: inSearch }))
-        .when(!inSearch, (el) => el.child(iconButton(t, "meherdr-usage-refresh", "mods/meherdr-tools/refresh.svg", "Refresh usage", (_e, cx) => this.refreshUsage(cx), { spin: this.loading && !this.loaded }))))
+        .when(!inSearch, (el) => el.child(iconButton(t, "meherdr-usage-refresh", "mods/meherdr-tools/refresh.svg", "Refresh usage", (_e, cx) => this.refreshUsage(cx, { force: true }), { spin: isRefreshing }))))
       .when(!inSearch, (el) => el.child(h_flex().px(12).pb(8).gap(6).items_center()
         .child(segmented(t, "meherdr-usage-mode", USAGE_MODES, this.mode, (id, cx) => { this.mode = id; cx.notify(); }))
         .child(div().flex_1())
@@ -1234,8 +1297,8 @@ export default class MeherdrTools extends View {
     let content;
     if (inSearch) {
       content = this.usageSearchBody(t);
-    } else if (this.loading && !this.loaded) {
-      content = [loadingState(t, "Reading usage data…")];
+    } else if (modeLoading) {
+      content = [loadingState(t, this.mode === "limits" ? "Checking live limits…" : "Reading usage data…")];
     } else if (this.mode === "limits") {
       content = this.usageLimitsContent(t);
     } else if (!this.usage) {
@@ -1243,7 +1306,7 @@ export default class MeherdrTools extends View {
         icon: "mods/meherdr-tools/usage.svg", tone: this.error ? "error" : "muted",
         title: this.error ? "Couldn't read usage" : "No usage data",
         body: this.error ?? "Usage is read from local provider stores with nothing sent anywhere.",
-        action: "Retry", id: "meherdr-usage-retry", onAction: (_e, cx) => this.refreshUsage(cx),
+        action: "Retry", id: "meherdr-usage-retry", onAction: (_e, cx) => this.refreshUsage(cx, { force: true }),
       })];
     } else {
       content = this.usageCostTokensContent(t, this.mode === "tokens" ? "tokens" : "cost");

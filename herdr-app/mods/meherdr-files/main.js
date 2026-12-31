@@ -1,7 +1,7 @@
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Input, InputState, TextView } from "gpui-base";
-import { openOverlay, spaces, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { openOverlay, spaces, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, props, shared } from "herdr";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -90,11 +90,58 @@ export default class Files extends View {
   init(_props, cx) {
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
+    this.lastFilesReq = 0;
     this.refresh(cx);
     cx.timer.every(500, cx => this.refreshIfDue(cx));
   }
 
+  checkFilesRequest(cx) {
+    const req = shared("meherdr.filesRequest");
+    if (!req || !req.ts || req.ts === this.lastFilesReq) return;
+    this.lastFilesReq = req.ts;
+    const context = this.context;
+    const root = (this.root || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    const rawFile = req.file ? String(req.file).replace(/\\/g, "/") : "";
+    const rawFolder = req.folder ? String(req.folder).replace(/\\/g, "/").replace(/\/+$/, "") : "";
+    const toRel = (abs) => {
+      if (!root || !abs) return null;
+      if (abs === root) return "";
+      if (abs.startsWith(root + "/")) return abs.slice(root.length + 1);
+      return null;
+    };
+    const relFile = toRel(rawFile);
+    const relFolder = relFile !== null
+      ? (relFile.includes("/") ? relFile.slice(0, relFile.lastIndexOf("/")) : "")
+      : toRel(rawFolder);
+    if (relFolder === null || !context) return;
+    // Only reveal the folder path; clear any previously opened file preview.
+    if (this.file) this.show(null);
+    const dirs = [];
+    if (relFolder) {
+      const parts = relFolder.split("/").filter(Boolean);
+      let acc = "";
+      for (const part of parts) {
+        acc = acc ? `${acc}/${part}` : part;
+        dirs.push(acc);
+        this.folders.add(acc);
+      }
+    }
+    cx.spawn(async cx2 => {
+      try {
+        for (const d of dirs) {
+          if (!this.current(context)) return;
+          await this.loadFolder(d, context);
+        }
+      } catch (e) {
+        if (this.current(context)) this.error = String(e);
+      } finally {
+        cx2.notify();
+      }
+    });
+  }
+
   refreshIfDue(cx) {
+    this.checkFilesRequest(cx);
     const active = window()?.active !== false, context = this.context;
     const refocused = active && this.windowActive === false;
     this.windowActive = active;

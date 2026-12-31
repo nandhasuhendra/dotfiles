@@ -579,7 +579,15 @@ def scan_antigravity(cutoff_day):
                     st = os.stat(real)
                 except Exception:
                     continue
-                fingerprint = "%d:%d" % (st.st_size, st.st_mtime_ns)
+                wal_fp = ""
+                wal_path = real + "-wal"
+                if os.path.exists(wal_path):
+                    try:
+                        wst = os.stat(wal_path)
+                        wal_fp = "|%d:%d" % (wst.st_size, wst.st_mtime_ns)
+                    except Exception:
+                        pass
+                fingerprint = "%d:%d%s" % (st.st_size, st.st_mtime_ns, wal_fp)
                 cached = cache.get(real)
                 if isinstance(cached, dict) and cached.get("fp") == fingerprint and isinstance(cached.get("data"), dict):
                     raw = cached["data"]

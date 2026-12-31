@@ -375,7 +375,18 @@ function workspaceLabel(space) {
   return "Workspace";
 }
 
+function exitRightFull() {
+  if (!shared("meherdr.full")) return;
+  setShared("meherdr.full", false);
+  const workW = Number(shared("meherdr.workW")) || 1200;
+  const saved = Number(shared("meherdr.panelPx")) || 440;
+  const clamped = workW > 0 ? Math.min(saved, Math.max(300, workW - 280)) : saved;
+  run("layout.show", { id: "main" });
+  run("layout.resize", { id: "panel", px: clamped });
+}
+
 function jumpTo(card) {
+  exitRightFull();
   run("space.select", { id: card.space.id });
   run("tab.select", { id: card.tab.id });
   if (card.agent) run("agent.focus", { terminal: card.agent.address });

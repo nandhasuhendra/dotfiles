@@ -1,10 +1,26 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, Editor, EditorState, TextView } from "gpui-base";
-import { theme, props, focused, panes, spaces, home, appHome, window, readTextFile, writeTextFile, exec, run, closeOverlay, shared, setShared, settings } from "herdr";
+import { theme, props, focused, panes, spaces, home, appHome, window, readTextFile, writeTextFile, exec, run, openOverlay, closeOverlay, shared, setShared, settings } from "herdr";
 import { indexMarkdown, listFolder } from "./files.js";
 import { clean, resolvePath, rankFiles, isMarkdown } from "./search.js";
 
 const MAX_BYTES = 1024 * 1024;
+// Standard A4 paper width at 96 DPI (210mm ≈ 794px). All preview content
+// (prose, tables, images, and Mermaid diagrams) stays aligned to this page
+// width like Word/Google Docs, with per-block zoom controls for wide media.
+const A4_WIDTH = 794;
+const PAGE_WIDTHS = [
+  { id: "a4", label: "A4", hint: "794px", width: 794 },
+  { id: "a3", label: "A3", hint: "1123px", width: 1123 },
+  { id: "letter", label: "Letter", hint: "816px", width: 816 },
+  { id: "narrow", label: "Narrow", hint: "620px", width: 620 },
+  { id: "full", label: "Full", hint: "Panel width", width: null },
+];
+const pageWidthSpec = (id) => PAGE_WIDTHS.find((p) => p.id === id) || PAGE_WIDTHS[0];
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 2.5;
+const ZOOM_STEP = 0.25;
+const clampZoom = (z) => Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(z * 100) / 100));
 const MERMAID_SCRIPT = () => clean(appHome()) + "/mods/markdown-reader/render_mermaid.mjs";
 const MERMAID_CACHE_REL = "data/markdown-reader/cache";
 const MERMAID_CACHE = () => clean(appHome()) + "/" + MERMAID_CACHE_REL;
@@ -166,8 +182,42 @@ function renderInline(text, doc, size, keyPrefix) {
   return selectableText(keyPrefix, formatInline(text, doc), size, doc.foreground);
 }
 
-function renderMarkdown(markdown, doc, fontSize, keyPrefix) {
+function zoomBar(id, label, zoom, doc, onZoom) {
+  const pct = `${Math.round(zoom * 100)}%`;
+  const ctrl = (cid, text, tip, onClick) =>
+    h_flex()
+      .id(cid)
+      .h(20)
+      .px(6)
+      .flex_none()
+      .items_center()
+      .rounded(4)
+      .cursor_pointer()
+      .text_size(10.5)
+      .text_color(doc.muted)
+      .tooltip(tip)
+      .hover(s => s.bg(doc.hover).text_color(doc.foreground))
+      .on_click((_e, cx2) => onClick(cx2))
+      .child(text);
+  return h_flex()
+    .h(26)
+    .px(8)
+    .gap(4)
+    .items_center()
+    .border_b(1)
+    .border_color(doc.border)
+    .bg(doc.chrome)
+    .child(div().flex_1().text_size(10.5).text_color(doc.dim).child(label))
+    .child(ctrl(`${id}-out`, "−", "Zoom out", cx2 => onZoom(clampZoom(zoom - ZOOM_STEP), cx2)))
+    .child(ctrl(`${id}-reset`, pct, "Reset zoom to 100%", cx2 => onZoom(1, cx2)))
+    .child(ctrl(`${id}-in`, "+", "Zoom in", cx2 => onZoom(clampZoom(zoom + ZOOM_STEP), cx2)));
+}
+
+function renderMarkdown(markdown, doc, fontSize, keyPrefix, mediaOpts = {}) {
   const lines = String(markdown || "").replace(/\r\n/g, "\n").split("\n");
+  const getZoom = mediaOpts.getZoom || (() => 1);
+  const setZoom = mediaOpts.setZoom || (() => {});
+  const pageW = Math.max(240, mediaOpts.pageWidth || A4_WIDTH);
   const blocks = [];
   let i = 0;
   let k = 0;
@@ -192,6 +242,7 @@ function renderMarkdown(markdown, doc, fontSize, keyPrefix) {
       blocks.push(
         v_flex()
           .my(6)
+          .w_full()
           .rounded(7)
           .border_1()
           .border_color(doc.border)
@@ -222,7 +273,7 @@ function renderMarkdown(markdown, doc, fontSize, keyPrefix) {
 
     // Horizontal rule
     if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)) {
-      blocks.push(div().h(1).my(10).bg(doc.border));
+      blocks.push(div().w_full().h(1).my(10).bg(doc.border));
       i++;
       continue;
     }
@@ -235,6 +286,7 @@ function renderMarkdown(markdown, doc, fontSize, keyPrefix) {
       const sz = lvl === 1 ? fontSize + 10 : lvl === 2 ? fontSize + 6 : lvl === 3 ? fontSize + 3 : fontSize + 1;
       blocks.push(
         v_flex()
+          .w_full()
           .mt(lvl <= 2 ? 14 : 10)
           .mb(4)
           .when(lvl <= 2, el => el.pb(4).border_b(1).border_color(doc.border))
@@ -245,7 +297,7 @@ function renderMarkdown(markdown, doc, fontSize, keyPrefix) {
       continue;
     }
 
-    // Table
+    // Table (A4 page width by default, zoomable with horizontal scroll)
     if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
       const header = parseTableRow(line);
       i += 2;
@@ -254,6 +306,47 @@ function renderMarkdown(markdown, doc, fontSize, keyPrefix) {
         rows.push(parseTableRow(lines[i]));
         i++;
       }
+      const tblId = `${keyPrefix}-tbl-${k}`;
+      const zoom = getZoom(tblId);
+      const cellSize = Math.max(10, Math.round((fontSize - 1) * Math.min(1.5, Math.max(0.7, zoom)) * 10) / 10);
+      const inner = v_flex()
+        .when(zoom === 1, el => el.w_full())
+        .when(zoom !== 1, el => el.w(Math.max(240, Math.round((pageW - 2) * zoom))))
+        .child(
+          h_flex()
+            .w_full()
+            .bg(doc.surface)
+            .border_b(1)
+            .border_color(doc.border)
+            .children(
+              header.map((cell, ci) =>
+                div()
+                  .flex_1()
+                  .min_w(0)
+                  .px(10)
+                  .py(7)
+                  .child(selectableText(`${keyPrefix}-th-${k}-${ci}`, `**${cleanInline(cell)}**`, cellSize, doc.foreground))
+              )
+            )
+        )
+        .children(
+          rows.map((row, ri) =>
+            h_flex()
+              .w_full()
+              .bg(ri % 2 === 1 ? doc.chrome : doc.background)
+              .when(ri < rows.length - 1, el => el.border_b(1).border_color(doc.border))
+              .children(
+                header.map((_, ci) =>
+                  div()
+                    .flex_1()
+                    .min_w(0)
+                    .px(10)
+                    .py(7)
+                    .child(selectableText(`${keyPrefix}-td-${k}-${ri}-${ci}`, formatInline(row[ci] ?? "", doc), cellSize, doc.foreground))
+                )
+              )
+          )
+        );
       blocks.push(
         v_flex()
           .my(8)
@@ -262,41 +355,8 @@ function renderMarkdown(markdown, doc, fontSize, keyPrefix) {
           .border_1()
           .border_color(doc.border)
           .overflow_hidden()
-          .child(
-            h_flex()
-              .w_full()
-              .bg(doc.surface)
-              .border_b(1)
-              .border_color(doc.border)
-              .children(
-                header.map((cell, ci) =>
-                  div()
-                    .flex_1()
-                    .min_w(0)
-                    .px(10)
-                    .py(7)
-                    .child(selectableText(`${keyPrefix}-th-${k}-${ci}`, `**${cleanInline(cell)}**`, Math.max(11, fontSize - 1), doc.foreground))
-                )
-              )
-          )
-          .children(
-            rows.map((row, ri) =>
-              h_flex()
-                .w_full()
-                .bg(ri % 2 === 1 ? doc.chrome : doc.background)
-                .when(ri < rows.length - 1, el => el.border_b(1).border_color(doc.border))
-                .children(
-                  header.map((_, ci) =>
-                    div()
-                      .flex_1()
-                      .min_w(0)
-                      .px(10)
-                      .py(7)
-                      .child(selectableText(`${keyPrefix}-td-${k}-${ri}-${ci}`, formatInline(row[ci] ?? "", doc), Math.max(11, fontSize - 1), doc.foreground))
-                  )
-                )
-            )
-          )
+          .child(zoomBar(tblId, "Table", zoom, doc, (z, cx2) => setZoom(tblId, z, cx2)))
+          .child(div().w_full().overflow_x_scroll().child(inner))
       );
       k++;
       continue;
@@ -312,6 +372,7 @@ function renderMarkdown(markdown, doc, fontSize, keyPrefix) {
       blocks.push(
         h_flex()
           .my(6)
+          .w_full()
           .pl(12)
           .pr(10)
           .py(8)
@@ -333,6 +394,7 @@ function renderMarkdown(markdown, doc, fontSize, keyPrefix) {
       const text = taskMatch[3];
       blocks.push(
         h_flex()
+          .w_full()
           .pl(8 + indent)
           .py(2.5)
           .gap(8)
@@ -371,6 +433,7 @@ function renderMarkdown(markdown, doc, fontSize, keyPrefix) {
       const text = ulMatch ? ulMatch[2] : olMatch[3];
       blocks.push(
         h_flex()
+          .w_full()
           .pl(8 + indent)
           .py(2)
           .gap(8)
@@ -383,7 +446,7 @@ function renderMarkdown(markdown, doc, fontSize, keyPrefix) {
       continue;
     }
 
-    // Paragraph
+    // Paragraph (images fit A4 page width by default, with zoom controls)
     const pLines = [line];
     i++;
     while (
@@ -395,12 +458,35 @@ function renderMarkdown(markdown, doc, fontSize, keyPrefix) {
       pLines.push(lines[i]);
       i++;
     }
-    blocks.push(
-      div()
-        .my(4)
-        .w_full()
-        .child(renderInline(pLines.join(" "), doc, fontSize, `${keyPrefix}-p-${k}`))
-    );
+    const pText = pLines.join(" ");
+    const hasImage = /!\[[^\]]*\]\([^)]+\)/.test(pText);
+    if (hasImage) {
+      const imgId = `${keyPrefix}-img-${k}`;
+      const zoom = getZoom(imgId);
+      const inner = div()
+        .p(8)
+        .when(zoom === 1, el => el.w_full())
+        .when(zoom !== 1, el => el.w(Math.max(180, Math.round((pageW - 18) * zoom))))
+        .child(renderInline(pText, doc, fontSize, `${keyPrefix}-p-${k}`));
+      blocks.push(
+        v_flex()
+          .my(8)
+          .w_full()
+          .rounded(7)
+          .border_1()
+          .border_color(doc.border)
+          .overflow_hidden()
+          .child(zoomBar(imgId, "Image", zoom, doc, (z, cx2) => setZoom(imgId, z, cx2)))
+          .child(div().w_full().overflow_x_scroll().child(inner))
+      );
+    } else {
+      blocks.push(
+        div()
+          .my(4)
+          .w_full()
+          .child(renderInline(pText, doc, fontSize, `${keyPrefix}-p-${k}`))
+      );
+    }
     k++;
   }
 
@@ -447,6 +533,13 @@ Type in the bar above to search nearby Markdown files, type a folder path ending
 export default class MarkdownReader extends View {
   init(_props, cx) {
     const p = props() || {};
+    if (p.menu === "page-size") {
+      this.menu = "page-size";
+      this.overlay = p.overlay || null;
+      this.menuFocus = cx.focus_handle();
+      this.menuFocus.focus();
+      return;
+    }
     const context = currentFolder();
     this.base = clean(p.cwd || context.cwd);
     this.on = p.on ?? context.on ?? null;
@@ -457,6 +550,8 @@ export default class MarkdownReader extends View {
     this.loadedFile = null;
     this.viewMode = "preview";
     this.docTheme = shared("meherdr.docTheme") === "light" ? "light" : "dark";
+    this.pageSize = pageWidthSpec(shared("meherdr.docWidth")).id;
+    this.folderBrowsing = false;
     this.error = null;
     this.searchError = null;
     this.loading = false;
@@ -470,6 +565,7 @@ export default class MarkdownReader extends View {
     this.lastDocReq = 0;
     this.mermaid = new Map();
     this.mermaidCode = new Set();
+    this.mediaZoom = new Map();
     this.cachedDocText = null;
     this.cachedParts = [];
     this.saving = false;
@@ -500,6 +596,7 @@ export default class MarkdownReader extends View {
     this.viewMode = req.mode === "raw" ? "raw" : "preview";
     this.input.set_value(shortPath(req.file, this.base));
     this.showResults = false;
+    this.folderBrowsing = false;
     this.loadFile(req.file, cx);
   }
 
@@ -574,19 +671,47 @@ export default class MarkdownReader extends View {
     cx.notify();
   }
 
+  refreshAll(cx) {
+    this.error = null;
+    this.saveMsg = "Refreshing…";
+    for (const [k, v] of this.mermaid.entries()) {
+      if (v?.status === "error") this.mermaid.delete(k);
+    }
+    this.reindex(cx, { notifyDone: !this.loadedFile });
+    if (this.loadedFile) {
+      if (this.viewMode === "raw" && this.isDirty()) {
+        this.saveMsg = "Index refreshed (unsaved edits kept)";
+        cx.notify();
+        return;
+      }
+      this.loadFile(this.loadedFile, cx, { force: true });
+    } else {
+      cx.notify();
+    }
+  }
+
   useTerminalFolder(cx) {
-    const context = currentFolder();
-    this.base = clean(context.cwd);
-    this.on = context.on ?? null;
-    this.reindex(cx);
+    const targetFile = this.loadedFile || null;
+    const targetFolder = targetFile ? parentFolder(targetFile) : this.base;
+    setShared("meherdr.filesRequest", {
+      file: targetFile,
+      folder: targetFolder,
+      cwd: this.base,
+      on: this.on ?? null,
+      ts: Date.now(),
+    });
+    setShared("meherdr.panel", "files");
+    run("layout.select", { stack: "panel-body", child: "files" });
+    run("layout.show", { id: "panel" });
     cx.notify();
   }
 
-  reindex(cx) {
+  reindex(cx, { notifyDone = false } = {}) {
     const root = this.base;
     const on = this.on;
     this.indexing = true;
     this.searchError = null;
+    cx.notify();
     cx.spawn(async cx2 => {
       try {
         const res = await indexMarkdown(root, on);
@@ -594,12 +719,14 @@ export default class MarkdownReader extends View {
         this.index = res.files || [];
         this.limited = Boolean(res.limited);
         this.searchError = null;
+        if (notifyDone) this.saveMsg = "Refreshed";
         if (this.showResults) this.updateResults(this.input.value(), cx2);
       } catch (e) {
         if (this.base !== root || this.on !== on) return;
         this.index = [];
         this.limited = false;
         this.searchError = String(e?.message || e);
+        if (notifyDone) this.saveMsg = null;
       } finally {
         if (this.base === root && this.on === on) {
           this.indexing = false;
@@ -612,9 +739,11 @@ export default class MarkdownReader extends View {
   onQueryChange(cx) {
     const value = this.input.value();
     const trimmed = clean(value);
+    if (!trimmed.endsWith("/")) this.folderBrowsing = false;
     if (!trimmed) {
       this.results = [];
       this.showResults = false;
+      this.folderBrowsing = false;
       this.selected = 0;
       cx.notify();
       return;
@@ -692,11 +821,12 @@ export default class MarkdownReader extends View {
       return;
     }
     this.showResults = false;
+    this.folderBrowsing = false;
     this.input.set_value(shortPath(item.path, this.base));
     this.loadFile(item.path, cx);
   }
 
-  loadFile(path, cx, { silent = false } = {}) {
+  loadFile(path, cx, { silent = false, force = false } = {}) {
     const absPath = resolvePath(path, this.base, home());
     const on = this.on;
     const prevLoading = this.loading;
@@ -728,8 +858,9 @@ export default class MarkdownReader extends View {
         this.content = text;
         this.loadedFile = absPath;
         this.error = null;
+        if (force) this.saveMsg = "Refreshed";
         if (changed && this.viewMode === "raw") this.syncRawEditor();
-        if (changed) this.scheduleMermaid(text, cx2);
+        if (changed || force) this.scheduleMermaid(text, cx2);
       } catch (e) {
         if (!silent) this.error = "Cannot read file: " + String(e?.message || e);
       } finally {
@@ -779,14 +910,110 @@ export default class MarkdownReader extends View {
     return /```mermaid\b/i.test(this.content || "");
   }
 
+  getMediaZoom(id) {
+    return this.mediaZoom.get(id) ?? 1;
+  }
+
+  setMediaZoom(id, zoom, cx) {
+    const next = clampZoom(zoom);
+    if (next === 1) this.mediaZoom.delete(id);
+    else this.mediaZoom.set(id, next);
+    cx.notify();
+  }
+
+  setPageSize(id, cx) {
+    const next = pageWidthSpec(id).id;
+    if (this.pageSize !== next) {
+      this.pageSize = next;
+      setShared("meherdr.docWidth", next);
+    }
+    cx.notify();
+  }
+
+  openPageMenu(e) {
+    const pos = e?.position;
+    const local = e?.local_position;
+    const zoom = settings().zoom || 1;
+    // Anchor the floating popup 4px below the trigger button's bottom edge
+    // so it never overlaps the button or neighboring toolbar icons.
+    const at = (typeof pos?.x === "number" && typeof pos?.y === "number")
+      ? {
+          x: Math.max(8, Math.round(pos.x - (Number(local?.x) || 0))),
+          y: Math.round(pos.y + Math.max(0, Math.round(26 * zoom) - (Number(local?.y) || 0)) + 4),
+        }
+      : "pointer";
+    openOverlay({
+      mod: "markdown-reader",
+      kind: "popup",
+      width: 176,
+      height: PAGE_WIDTHS.length * 28 + 10,
+      at,
+      props: { menu: "page-size" },
+    });
+  }
+
+  renderPageSizeMenu() {
+    const ui = theme();
+    const current = pageWidthSpec(shared("meherdr.docWidth")).id;
+    const close = () => { if (this.overlay) closeOverlay(this.overlay); };
+    return v_flex()
+      .id("md-page-size-menu")
+      .track_focus(this.menuFocus)
+      .w_full()
+      .p(5)
+      .gap(2)
+      .bg(ui.popover ?? ui.chrome ?? ui.background)
+      .on_key_down((e, cx2) => {
+        if (e.key === "escape") {
+          cx2.stop_propagation();
+          close();
+        }
+      })
+      .children(
+        PAGE_WIDTHS.map((pw) => {
+          const active = current === pw.id;
+          return h_flex()
+            .id(`md-pw-${pw.id}`)
+            .h(26)
+            .px(8)
+            .gap(8)
+            .items_center()
+            .rounded(5)
+            .cursor_pointer()
+            .when(active, item => item.bg(ui.selected ?? ui.hover))
+            .hover(s => s.bg(ui.hover))
+            .on_click(() => {
+              setShared("meherdr.docWidth", pw.id);
+              close();
+            })
+            .child(
+              h_flex().size(12).flex_none().items_center().justify_center()
+                .when(active, box => box.child(svg("mods/workspace-chrome/check.svg").size(12).flex_none().text_color(ui.accent)))
+            )
+            .child(div().flex_1().text_size(12).text_color(active ? ui.foreground : ui.muted).child(pw.label))
+            .child(div().flex_none().text_size(10.5).text_color(ui.dim).child(pw.hint));
+        })
+      );
+  }
+
+  pageWidth() {
+    const avail = Math.max(240, (this.viewWidth || A4_WIDTH) - 44);
+    const spec = pageWidthSpec(this.pageSize);
+    return spec.width ? Math.min(avail, spec.width) : avail;
+  }
+
   renderMermaidBlock(part, t, _cx) {
     const mode = this.docTheme === "light" ? "light" : "dark";
     const cacheKey = `${part.hash}:${mode}`;
     const state = this.mermaid.get(cacheKey);
     const showCode = this.mermaidCode.has(part.hash);
     const ready = state?.status === "ready";
+    const zoomId = `mm-${part.hash}`;
+    const zoom = this.getMediaZoom(zoomId);
+    const pct = `${Math.round(zoom * 100)}%`;
     return v_flex()
       .my(10)
+      .w_full()
       .rounded(8)
       .border_1()
       .border_color(t.border)
@@ -796,7 +1023,7 @@ export default class MarkdownReader extends View {
         h_flex()
           .h(28)
           .px(10)
-          .gap(6)
+          .gap(4)
           .items_center()
           .border_b(1)
           .border_color(t.border)
@@ -806,6 +1033,12 @@ export default class MarkdownReader extends View {
             state?.status === "error" ? "Mermaid · render error" :
             "Mermaid diagram"
           ))
+          .when(ready && !showCode, el =>
+            el
+              .child(this.btn(`${zoomId}-out`, "−", t, cx2 => this.setMediaZoom(zoomId, zoom - ZOOM_STEP, cx2)))
+              .child(this.btn(`${zoomId}-reset`, pct, t, cx2 => this.setMediaZoom(zoomId, 1, cx2)))
+              .child(this.btn(`${zoomId}-in`, "+", t, cx2 => this.setMediaZoom(zoomId, zoom + ZOOM_STEP, cx2)))
+          )
           .when(ready, el => el.child(this.btn(`mm-open-${part.hash}`, "Open PNG", t, () => openExternal(state.path))))
           .child(this.btn(`mm-toggle-${part.hash}`, showCode ? "Chart" : "Code", t, cx2 => {
             if (this.mermaidCode.has(part.hash)) this.mermaidCode.delete(part.hash);
@@ -835,14 +1068,21 @@ export default class MarkdownReader extends View {
         el.child(div().p(16).text_size(12).text_color(t.dim).child("Rendering Mermaid chart…"))
       )
       .when(!showCode && ready, el => {
-        const availW = Math.max(240, (this.viewWidth || 680) - 62);
-        const h = state.w > 0 && state.h > 0 ? Math.max(120, Math.round(availW * (state.h / state.w))) : 360;
+        const baseW = Math.max(200, this.pageWidth() - 18);
+        const w = Math.max(120, Math.round(baseW * zoom));
+        const h = state.w > 0 && state.h > 0 ? Math.max(80, Math.round(w * (state.h / state.w))) : Math.round(360 * zoom);
         return el.child(
-          v_flex()
+          div()
             .w_full()
-            .items_center()
-            .p(8)
-            .child(image(state.relPath).w(availW).h(h))
+            .overflow_x_scroll()
+            .child(
+              v_flex()
+                .when(zoom <= 1, box => box.w_full())
+                .when(zoom > 1, box => box.w(w + 16))
+                .items_center()
+                .p(8)
+                .child(image(state.relPath).w(w).h(h))
+            )
         );
       });
   }
@@ -864,7 +1104,30 @@ export default class MarkdownReader extends View {
       .child(label);
   }
 
+  iconBtn(id, iconPath, tip, t, onClick, { active = false, spin = false, dirty = false } = {}) {
+    const color = active ? t.foreground : t.muted;
+    return h_flex()
+      .id(id)
+      .relative()
+      .size(26)
+      .flex_none()
+      .items_center()
+      .justify_center()
+      .rounded(5)
+      .cursor_pointer()
+      .tooltip(tip)
+      .accessibility_label(tip)
+      .text_color(color)
+      .when(active, el => el.bg(t.selected ?? t.surface))
+      .hover(s => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx2) => onClick(cx2))
+      .child(svg(iconPath).size(13.5).flex_none().text_color(color).when(spin, el => el.spin(900)))
+      .when(dirty, el => el.child(div().absolute().top(3).right(3).size(5).rounded_full().bg(t.accent)));
+  }
+
   render(cx) {
+    if (this.menu === "page-size") return this.renderPageSizeMenu();
+    this.pageSize = pageWidthSpec(shared("meherdr.docWidth")).id;
     const ui = theme();
     const doc = docPalette(this.docTheme);
     const t = doc;
@@ -920,8 +1183,8 @@ export default class MarkdownReader extends View {
                   .border_1()
                   .border_color(ui.border)
                   .bg(ui.background)
-                  .child(this.btn("md-mode-preview", "Preview", ui, cx2 => this.setMode("preview", cx2), this.viewMode === "preview"))
-                  .child(this.btn("md-mode-raw", this.isDirty() ? "Edit •" : "Edit", ui, cx2 => this.setMode("raw", cx2), this.viewMode === "raw"))
+                  .child(this.iconBtn("md-mode-preview", "mods/markdown-reader/eye.svg", "Preview", ui, cx2 => this.setMode("preview", cx2), { active: this.viewMode === "preview" }))
+                  .child(this.iconBtn("md-mode-raw", "mods/workspace-chrome/square-pen.svg", this.isDirty() ? "Edit (unsaved changes)" : "Edit", ui, cx2 => this.setMode("raw", cx2), { active: this.viewMode === "raw", dirty: this.isDirty() }))
               )
               .when(this.viewMode === "raw" && Boolean(this.loadedFile) && !this.on, el =>
                 el.child(this.btn("md-save", this.saving ? "Saving…" : (this.isDirty() ? "Save •" : "Save"), ui, cx2 => this.saveDoc(cx2), this.isDirty()))
@@ -931,9 +1194,34 @@ export default class MarkdownReader extends View {
             h_flex()
               .gap(6)
               .items_center()
+              .flex_wrap()
               .text_size(11)
               .text_color(ui.dim)
-              .child(div().flex_1().min_w(0).truncate().child(this.error ? this.error : this.saveMsg ? this.saveMsg : `${this.base}`))
+              .child(div().flex_1().min_w(80).truncate().child(this.error ? this.error : this.saveMsg ? this.saveMsg : `${this.base}`))
+              .when(this.viewMode === "preview", el => {
+                const cur = pageWidthSpec(this.pageSize);
+                return el.child(
+                  h_flex()
+                    .id("md-page-size-trigger")
+                    .h(26)
+                    .px(8)
+                    .flex_none()
+                    .gap(5)
+                    .items_center()
+                    .rounded(6)
+                    .border_1()
+                    .border_color(ui.border)
+                    .bg(ui.background)
+                    .cursor_pointer()
+                    .tooltip("Paper size")
+                    .text_size(11.5)
+                    .text_color(ui.foreground)
+                    .hover(s => s.bg(ui.hover))
+                    .on_click((e) => this.openPageMenu(e))
+                    .child(div().child(cur.label))
+                    .child(svg("mods/workspace-chrome/chevron-down.svg").size(12).flex_none().text_color(ui.muted))
+                );
+              })
               .child(
                 h_flex()
                   .flex_none()
@@ -943,16 +1231,13 @@ export default class MarkdownReader extends View {
                   .border_1()
                   .border_color(ui.border)
                   .bg(ui.background)
-                  .child(this.btn("md-theme-dark", "Dark", ui, cx2 => this.setDocTheme("dark", cx2), this.docTheme === "dark"))
-                  .child(this.btn("md-theme-light", "Light", ui, cx2 => this.setDocTheme("light", cx2), this.docTheme === "light"))
+                  .child(this.iconBtn("md-theme-dark", "mods/markdown-reader/moon.svg", "Dark mode", ui, cx2 => this.setDocTheme("dark", cx2), { active: this.docTheme === "dark" }))
+                  .child(this.iconBtn("md-theme-light", "mods/markdown-reader/sun.svg", "Light mode", ui, cx2 => this.setDocTheme("light", cx2), { active: this.docTheme === "light" }))
               )
               .child(this.btn("md-font-dec", "A−", ui, cx2 => { this.fontSize = Math.max(11, this.fontSize - 1); cx2.notify(); }))
               .child(this.btn("md-font-inc", "A+", ui, cx2 => { this.fontSize = Math.min(24, this.fontSize + 1); cx2.notify(); }))
-              .child(this.btn("md-refresh", "Refresh", ui, cx2 => {
-                this.reindex(cx2);
-                if (this.loadedFile) this.loadFile(this.loadedFile, cx2);
-              }))
-              .child(this.btn("md-cwd", "Folder", ui, cx2 => this.useTerminalFolder(cx2)))
+              .child(this.iconBtn("md-refresh", "mods/meherdr-tools/refresh.svg", "Refresh", ui, cx2 => this.refreshAll(cx2), { spin: this.indexing || this.loading }))
+              .child(this.iconBtn("md-cwd", "mods/workspace-chrome/folder.svg", "Open location in Files", ui, cx2 => this.useTerminalFolder(cx2)))
               .when(Boolean(this.overlay), el =>
                 el.child(this.btn("md-close", "Close", ui, () => closeOverlay(this.overlay)))
               )
@@ -1033,6 +1318,7 @@ export default class MarkdownReader extends View {
             .min_h(0)
             .px(22)
             .py(16)
+            .items_center()
             .overflow_y_scrollbar()
             .on_size_change(({ width }, cx2) => {
               const zoom = settings().zoom || 1;
@@ -1043,17 +1329,28 @@ export default class MarkdownReader extends View {
                 if (this.hasMermaid()) cx2.notify();
               }
             })
-            .children(
-              parts.map((part, idx) =>
-                part.type === "mermaid"
-                  ? this.renderMermaidBlock(part, doc, cx)
-                  : renderMarkdown(
-                      part.text,
-                      doc,
-                      this.fontSize,
-                      `md-${this.loadedFile || "welcome"}-${this.docTheme}-${idx}`
-                    )
-              )
+            .child(
+              v_flex()
+                .w_full()
+                .when(Boolean(pageWidthSpec(this.pageSize).width), box => box.max_w(pageWidthSpec(this.pageSize).width))
+                .min_w(0)
+                .children(
+                  parts.map((part, idx) =>
+                    part.type === "mermaid"
+                      ? this.renderMermaidBlock(part, doc, cx)
+                      : renderMarkdown(
+                          part.text,
+                          doc,
+                          this.fontSize,
+                          `md-${this.loadedFile || "welcome"}-${this.docTheme}-${idx}`,
+                          {
+                            pageWidth: this.pageWidth(),
+                            getZoom: (id) => this.getMediaZoom(id),
+                            setZoom: (id, z, cx2) => this.setMediaZoom(id, z, cx2),
+                          }
+                        )
+                  )
+                )
             )
         )
       )
