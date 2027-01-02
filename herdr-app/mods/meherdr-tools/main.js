@@ -59,6 +59,12 @@ const PROVIDER_META = {
 };
 const providerName = (id) => PROVIDER_META[id]?.name ?? (id ? id[0].toUpperCase() + id.slice(1) : "Unknown");
 const providerColor = (id, t) => PROVIDER_META[id]?.color ?? t.accent;
+const AGY_LIMIT_LABELS = {
+  "gemini-5h": "Gemini · 5h",
+  "gemini-weekly": "Gemini · Weekly",
+  "3p-5h": "Claude and GPT · 5h",
+  "3p-weekly": "Claude and GPT · Weekly",
+};
 
 const DISCOVER_REPOS_SCRIPT = [
   "import os, sys, json",
@@ -102,20 +108,56 @@ const RANGE_MS = { "24h": 86400000, "7d": 7 * 86400000, "30d": 30 * 86400000, "9
 // - Claude: checks if `claude` CLI is installed (no fake data)
 // - OpenCode subproviders (opencode-go, zai, etc.): 24h/7d/all usage from opencode.db
 const LIMITS_SCRIPT = [
-  "import subprocess, shutil, json, os, glob, sqlite3, time",
+  "import subprocess, shutil, json, os, glob, sqlite3, time, sys",
   "from pathlib import Path",
   "from datetime import datetime, timezone",
   "home = os.path.expanduser('~')",
+  "mode = sys.argv[1] if len(sys.argv) > 1 else 'snapshot'",
   "providers = []",
   "subproviders = []",
   "errors = []",
   "notes = []",
+  "AGY_TTL = 120",
   "LABELS = {",
-  "    'gemini-5h': ('Session', 0),",
-  "    'gemini-weekly': ('Weekly', 1),",
-  "    '3p-5h': ('Claude and GPT session', 2),",
-  "    '3p-weekly': ('Claude and GPT weekly', 3),",
+  "    'gemini-5h': ('Gemini \u00b7 5h', 0),",
+  "    'gemini-weekly': ('Gemini \u00b7 Weekly', 1),",
+  "    '3p-5h': ('Claude and GPT \u00b7 5h', 2),",
+  "    '3p-weekly': ('Claude and GPT \u00b7 Weekly', 3),",
   "}",
+  "def agy_cache_path():",
+  "    if os.name == 'nt':",
+  "        base = os.environ.get('LOCALAPPDATA') or os.environ.get('APPDATA') or home",
+  "        folder = os.path.join(base, 'meherdr')",
+  "    elif sys.platform == 'darwin':",
+  "        folder = os.path.join(home, 'Library', 'Caches', 'meherdr')",
+  "    else:",
+  "        base = os.environ.get('XDG_CACHE_HOME') or os.path.join(home, '.cache')",
+  "        folder = os.path.join(base, 'meherdr')",
+  "    return os.path.join(folder, 'antigravity-limits-v1.json')",
+  "def read_agy_cache():",
+  "    try:",
+  "        with open(agy_cache_path(), 'r', encoding='utf-8') as f:",
+  "            obj = json.load(f)",
+  "        if isinstance(obj, dict) and isinstance(obj.get('limits'), list):",
+  "            return {'at': float(obj.get('at') or 0), 'limits': obj['limits']}",
+  "    except Exception:",
+  "        pass",
+  "    return None",
+  "def write_agy_cache(limits):",
+  "    tmp = None",
+  "    try:",
+  "        p = agy_cache_path()",
+  "        os.makedirs(os.path.dirname(p), exist_ok=True)",
+  "        tmp = '%s.tmp-%d' % (p, os.getpid())",
+  "        with open(tmp, 'w', encoding='utf-8') as f:",
+  "            f.write(json.dumps({'version': 1, 'at': time.time(), 'limits': limits}, separators=(',', ':')))",
+  "        os.replace(tmp, p)",
+  "    except Exception:",
+  "        try:",
+  "            if tmp and os.path.exists(tmp):",
+  "                os.remove(tmp)",
+  "        except Exception:",
+  "            pass",
   "def fmt_reset(val):",
   "    if val is None or val == '': return None",
   "    if isinstance(val, (int, float)):",
@@ -155,51 +197,88 @@ const LIMITS_SCRIPT = [
   "            if os.path.isfile(cand) and os.access(cand, os.X_OK):",
   "                return cand",
   "    return None",
-  "# 1. Antigravity",
+  "def parse_agy_usage(raw):",
+  "    limits = []",
+  "    data = (raw.get('command') or {}).get('data') if isinstance(raw, dict) else None",
+  "    groups = (data or raw).get('groups') if isinstance(data or raw, dict) else None",
+  "    if isinstance(groups, list):",
+  "        for g in groups:",
+  "            if not isinstance(g, dict): continue",
+  "            gname = g.get('name') or 'Quota'",
+  "            for it in (g.get('buckets') or g.get('limits') or []):",
+  "                if not isinstance(it, dict): continue",
+  "                bid = str(it.get('id') or '')",
+  "                win = str(it.get('window') or '')",
+  "                default_lbl = f'{gname} ({win})' if win else (it.get('name') or gname)",
+  "                lbl, order = LABELS.get(bid, (default_lbl, 99))",
+  "                disabled = bool(it.get('disabled'))",
+  "                rf = it.get('remaining_fraction')",
+  "                if rf is not None:",
+  "                    pct = max(0.0, min(100.0, (1.0 - float(rf)) * 100.0))",
+  "                else:",
+  "                    pct_raw = it.get('percent_used') if 'percent_used' in it else it.get('used_percent')",
+  "                    pct = float(pct_raw) if pct_raw is not None else 0.0",
+  "                reset = fmt_reset(it.get('reset_time') or it.get('resets_at') or it.get('reset_at') or it.get('resets_in'))",
+  "                limits.append({'id': bid, 'label': lbl, 'order': order, 'pct': round(pct, 1), 'disabled': disabled, 'reset': reset})",
+  "    limits.sort(key=lambda x: (x.get('order', 99), x.get('label', '')))",
+  "    return limits",
+  "# 1. Antigravity: snapshot mode returns cached quotas instantly; refresh mode calls agy.",
   "agy = find_bin('agy')",
+  "agy_found = bool(agy)",
+  "agy_called = False",
+  "agy_cached_at = None",
+  "agy_stale = False",
   "if agy:",
-  "    try:",
-  "        env = dict(os.environ)",
-  "        for k in ('GEMINI_HOME', 'ANTIGRAVITY_APP_DATA_DIR', 'ANTIGRAVITY_LS_ADDRESS', 'ANTIGRAVITY_CSRF_TOKEN'):",
-  "            env.pop(k, None)",
-  "        r = subprocess.run([agy, 'usage', '--json'], capture_output=True, text=True, timeout=30, env=env)",
-  "        out = (r.stdout or '').strip()",
-  "        if r.returncode == 0 and out:",
-  "            raw = json.loads(out)",
-  "            limits = []",
-  "            data = (raw.get('command') or {}).get('data') if isinstance(raw, dict) else None",
-  "            groups = (data or raw).get('groups') if isinstance(data or raw, dict) else None",
-  "            if isinstance(groups, list):",
-  "                for g in groups:",
-  "                    if not isinstance(g, dict): continue",
-  "                    gname = g.get('name') or 'Quota'",
-  "                    for it in (g.get('buckets') or g.get('limits') or []):",
-  "                        if not isinstance(it, dict): continue",
-  "                        bid = str(it.get('id') or '')",
-  "                        win = str(it.get('window') or '')",
-  "                        default_lbl = f'{gname} ({win})' if win else (it.get('name') or gname)",
-  "                        lbl, order = LABELS.get(bid, (default_lbl, 99))",
-  "                        disabled = bool(it.get('disabled'))",
-  "                        rf = it.get('remaining_fraction')",
-  "                        if rf is not None:",
-  "                            pct = max(0.0, min(100.0, (1.0 - float(rf)) * 100.0))",
-  "                        else:",
-  "                            pct_raw = it.get('percent_used') if 'percent_used' in it else it.get('used_percent')",
-  "                            pct = float(pct_raw) if pct_raw is not None else 0.0",
-  "                        reset = fmt_reset(it.get('reset_time') or it.get('resets_at') or it.get('reset_at') or it.get('resets_in'))",
-  "                        limits.append({'id': bid, 'label': lbl, 'order': order, 'pct': round(pct, 1), 'disabled': disabled, 'reset': reset})",
-  "            limits.sort(key=lambda x: (x.get('order', 99), x.get('label', '')))",
-  "            if limits:",
-  "                providers.append({'id': 'antigravity', 'name': 'Antigravity', 'limits': limits})",
+  "    cached = read_agy_cache()",
+  "    cached_at = cached['at'] if cached else 0",
+  "    age = (time.time() - cached_at) if cached_at else None",
+  "    limits = None",
+  "    if mode != 'refresh' and cached is not None:",
+  "        limits = cached['limits']",
+  "        agy_cached_at = cached_at",
+  "        agy_stale = age is None or age > AGY_TTL",
+  "    else:",
+  "        agy_called = True",
+  "        try:",
+  "            env = dict(os.environ)",
+  "            for k in ('GEMINI_HOME', 'ANTIGRAVITY_APP_DATA_DIR', 'ANTIGRAVITY_LS_ADDRESS', 'ANTIGRAVITY_CSRF_TOKEN'):",
+  "                env.pop(k, None)",
+  "            r = subprocess.run([agy, 'usage', '--json'], capture_output=True, text=True, timeout=30, env=env)",
+  "            out = (r.stdout or '').strip()",
+  "            if r.returncode == 0 and out:",
+  "                raw = json.loads(out)",
+  "                limits = parse_agy_usage(raw)",
+  "                if limits:",
+  "                    agy_cached_at = time.time()",
+  "                    write_agy_cache(limits)",
+  "                else:",
+  "                    errors.append({'provider': 'Antigravity', 'message': 'No quota windows returned by agy usage --json'})",
   "            else:",
-  "                errors.append({'provider': 'Antigravity', 'message': 'No quota windows returned by agy usage --json'})",
-  "        else:",
-  "            lines = [ln.strip() for ln in (r.stderr or r.stdout or '').splitlines() if ln.strip()]",
-  "            errors.append({'provider': 'Antigravity', 'message': lines[0] if lines else 'Please sign in with agy login'})",
-  "    except subprocess.TimeoutExpired:",
-  "        errors.append({'provider': 'Antigravity', 'message': 'Timed out fetching Antigravity quota (30s). Click Retry.'})",
-  "    except Exception as e:",
-  "        errors.append({'provider': 'Antigravity', 'message': str(e)})",
+  "                lines = [ln.strip() for ln in (r.stderr or r.stdout or '').splitlines() if ln.strip()]",
+  "                err = lines[0] if lines else 'Please sign in with agy login'",
+  "                if cached is not None:",
+  "                    limits = cached['limits']",
+  "                    agy_cached_at = cached_at",
+  "                    agy_stale = age is None or age > AGY_TTL",
+  "                    notes.append('Showing cached Antigravity limits: ' + err)",
+  "                else:",
+  "                    errors.append({'provider': 'Antigravity', 'message': err})",
+  "        except subprocess.TimeoutExpired:",
+  "            if cached is not None:",
+  "                limits = cached['limits']",
+  "                agy_cached_at = cached_at",
+  "                notes.append('Antigravity quota refresh timed out; showing cached limits.')",
+  "            else:",
+  "                errors.append({'provider': 'Antigravity', 'message': 'Timed out fetching Antigravity quota (30s). Click Retry.'})",
+  "        except Exception as e:",
+  "            if cached is not None:",
+  "                limits = cached['limits']",
+  "                agy_cached_at = cached_at",
+  "                notes.append('Showing cached Antigravity limits: ' + str(e))",
+  "            else:",
+  "                errors.append({'provider': 'Antigravity', 'message': str(e)})",
+  "    if limits:",
+  "        providers.append({'id': 'antigravity', 'name': 'Antigravity', 'limits': limits})",
   "# 2. Codex (only if installed; reads latest payload.rate_limits from session logs)",
   "if find_bin('codex'):",
   "    try:",
@@ -271,7 +350,7 @@ const LIMITS_SCRIPT = [
   "        subproviders = sorted([v for v in stats.values() if v['tokAll'] > 0 or v['costAll'] > 0], key=lambda x: (-x['tok24'], -x['tok7d'], -x['tokAll'], -x['sessions']))",
   "except Exception:",
   "    pass",
-  "print(json.dumps({'ok': True, 'providers': providers, 'subproviders': subproviders, 'errors': errors, 'notes': notes}))",
+  "print(json.dumps({'ok': True, 'providers': providers, 'subproviders': subproviders, 'errors': errors, 'notes': notes, 'agyFound': agy_found, 'agyCalled': agy_called, 'agyCachedAt': agy_cached_at, 'agyStale': agy_stale}))"
 ].join("\n");
 
 function sectionHeading(t, text, count, opts = {}) {
@@ -316,6 +395,7 @@ export default class MeherdrTools extends View {
     this.usageReq = 0;
     this.limits = null;
     this.limitsLoading = false;
+    this.limitsRefreshing = false;
     this.limitsLoadedAt = 0;
     this.limitsReq = 0;
     this.limitsError = null;
@@ -648,19 +728,20 @@ export default class MeherdrTools extends View {
 
   refreshUsage(cx, opts = {}) {
     if (checking()) return;
+    this.refreshUsageData(cx, opts);
+    this.refreshLimitsData(cx, opts);
+  }
+
+  refreshUsageData(cx, opts = {}) {
     const force = Boolean(opts.force);
-    if (!force && (this.usageLoading || this.limitsLoading)) return;
+    if (this.usageLoading && !force) return;
     const uReq = ++this.usageReq;
-    const lReq = ++this.limitsReq;
     this.usageLoading = true;
-    this.limitsLoading = true;
-    this.loading = true;
     this.error = null;
-    this.limitsError = null;
     cx.notify();
 
-    // Run usage_scan.py independently so Cost/Tokens update quickly (~1s)
-    // without waiting for live quota CLI calls (which can take 5-30s).
+    // Run usage_scan.py independently so Cost/Tokens update quickly without
+    // waiting for live quota CLI calls (which can take several seconds).
     cx.spawn(async (cx) => {
       try {
         const py = await pythonCommand();
@@ -692,48 +773,80 @@ export default class MeherdrTools extends View {
         if (uReq !== this.usageReq) return;
         this.error = String(e?.message ?? e);
       } finally {
-        if (uReq === this.usageReq) {
-          this.usageLoading = false;
-          this.loading = this.usageLoading || this.limitsLoading;
-        }
+        if (uReq === this.usageReq) this.usageLoading = false;
         cx.notify();
       }
     });
+  }
 
-    // Run LIMITS_SCRIPT independently so slow or failing quota checks never block Cost/Tokens.
+  ingestLimitsResult(res) {
+    if (res?.code === 0 && res.stdout?.trim()) {
+      try {
+        const lp = JSON.parse(res.stdout.trim());
+        if (lp && lp.ok) {
+          this.limits = lp;
+          this.limitsError = null;
+          return lp;
+        }
+        this.limitsError = String(lp?.error ?? "Could not read live quota limits.");
+      } catch {
+        this.limitsError = "Could not parse live quota limits response.";
+      }
+    } else {
+      const msg = (res?.stderr || res?.stdout || "").trim().split("\n").pop();
+      this.limitsError = msg || "Could not refresh live quota limits.";
+    }
+    return null;
+  }
+
+  refreshLimitsData(cx, opts = {}) {
+    const force = Boolean(opts.force);
+    if (this.limitsLoading) return;
+    const lReq = ++this.limitsReq;
+    this.limitsLoading = true;
+    this.limitsError = null;
+    cx.notify();
+
+    // Two-phase load: snapshot returns the disk-cached Antigravity quota in
+    // <100ms; if it is stale (or Refresh was clicked), agy usage --json runs
+    // afterwards without blocking Cost/Tokens or the cached Limits view.
     cx.spawn(async (cx) => {
       try {
         const py = await pythonCommand();
-        const lRes = await exec(py.cmd, [...py.prefix, "-c", LIMITS_SCRIPT], { timeout: 35000 })
+        const call = (mode) => exec(py.cmd, [...py.prefix, "-c", LIMITS_SCRIPT, mode], { timeout: 35000 })
           .catch((e) => ({ code: -1, stdout: "", stderr: String(e?.message ?? e) }));
+        const snapRes = await call("snapshot");
         if (lReq !== this.limitsReq) return;
-        if (lRes.code === 0 && lRes.stdout?.trim()) {
-          try {
-            const lp = JSON.parse(lRes.stdout.trim());
-            if (lp && lp.ok) {
-              this.limits = lp;
-              this.limitsError = null;
-            } else {
-              this.limitsError = String(lp?.error ?? "Could not read live quota limits.");
+        const snap = this.ingestLimitsResult(snapRes);
+        if (snap) {
+          this.limitsLoadedAt = Number(snap.agyCachedAt) > 0 ? Number(snap.agyCachedAt) * 1000 : Date.now();
+          this.loaded = true;
+          this.loadedAt = Date.now();
+          this.evaluateUsageAlert(this.usage, this.limits);
+          cx.notify();
+          const needRefresh = Boolean(snap.agyFound) && !snap.agyCalled && (force || Boolean(snap.agyStale));
+          if (needRefresh) {
+            this.limitsRefreshing = true;
+            cx.notify();
+            const freshRes = await call("refresh");
+            if (lReq !== this.limitsReq) return;
+            const fresh = this.ingestLimitsResult(freshRes);
+            if (fresh) {
+              this.limitsLoadedAt = Date.now();
+              this.loaded = true;
+              this.loadedAt = Date.now();
+              this.evaluateUsageAlert(this.usage, this.limits);
             }
-          } catch {
-            this.limitsError = "Could not parse live quota limits response.";
           }
-        } else {
-          const msg = (lRes.stderr || lRes.stdout || "").trim().split("\n").pop();
-          this.limitsError = msg || "Could not refresh live quota limits.";
         }
-        this.limitsLoadedAt = Date.now();
-        this.loaded = true;
-        this.loadedAt = Math.max(this.loadedAt, this.limitsLoadedAt);
-        this.evaluateUsageAlert(this.usage, this.limits);
       } catch (e) {
         if (lReq !== this.limitsReq) return;
         this.limitsError = String(e?.message ?? e);
       } finally {
         if (lReq === this.limitsReq) {
           this.limitsLoading = false;
-          this.loading = this.usageLoading || this.limitsLoading;
+          this.limitsRefreshing = false;
+          this.loadedAt = Date.now();
         }
         cx.notify();
       }
@@ -1069,14 +1182,16 @@ export default class MeherdrTools extends View {
       (n, p) => n + (p.limits ?? []).filter((l) => !l.disabled && Math.round(Number(l.pct) || 0) >= 90).length,
       0,
     );
-    if (liveProviders.length || this.loadedAt) {
+    const limitsAt = this.limitsLoadedAt || this.loadedAt;
+    if (liveProviders.length || limitsAt) {
       out.push(h_flex().flex_none().px(14).pt(12).pb(2).gap(8).items_center()
         .child(div().text_size(11).text_color(t.muted)
           .child(`${liveProviders.length} live provider${liveProviders.length === 1 ? "" : "s"}`))
         .when(totalCrit > 0, (el) => el.child(pill(t, `${totalCrit} at limit`, t.blocked)))
         .when(liveProviders.length > 0 && totalCrit === 0, (el) => el.child(pill(t, "All healthy", t.done)))
         .child(div().flex_1())
-        .when(Boolean(this.loadedAt), (el) => el.child(div().text_size(10.5).text_color(t.dim).child(`updated ${relTime(this.loadedAt)}`))));
+        .when(this.limitsRefreshing || (this.limitsLoading && Boolean(this.limits)), (el) => el.child(spinner(t, 10)))
+        .when(Boolean(limitsAt), (el) => el.child(div().text_size(10.5).text_color(t.dim).child(`updated ${relTime(limitsAt)}`))));
     }
 
     // Live quota providers — compact single card per provider (Breakdown style)
@@ -1093,21 +1208,27 @@ export default class MeherdrTools extends View {
             .when(pCrit === 0, (el) => el.child(div().text_size(10.2).text_color(t.dim).child("Healthy"))))
           .children((p.limits ?? []).map((l, idx) => {
             const disabled = Boolean(l.disabled);
-            const pct = disabled ? 0 : Math.max(0, Math.min(100, Math.round(Number(l.pct) || 0)));
-            const isCrit = !disabled && pct >= 90;
-            const isWarn = !disabled && pct >= 70 && pct < 90;
+            // Antigravity limits are stored as used %; its own /usage view
+            // reports "Limit Remaining", so show the same remaining % here.
+            const usedPct = disabled ? 0 : Math.max(0, Math.min(100, Math.round(Number(l.pct) || 0)));
+            const remainingPct = Math.max(0, 100 - usedPct);
+            const showRemaining = p.id === "antigravity";
+            const shownPct = showRemaining ? remainingPct : usedPct;
+            const isCrit = !disabled && usedPct >= 90;
+            const isWarn = !disabled && usedPct >= 70 && usedPct < 90;
+            const barPct = showRemaining ? remainingPct : usedPct;
             const barCol = isCrit ? t.blocked : isWarn ? t.ansi3 : col;
             return v_flex().flex_none().px(12).py(8).gap(5)
               .when(idx > 0, (el) => el.border_t(1).border_color(t.border))
               .when(isCrit, (el) => el.bg(t.blocked + "10"))
               .child(h_flex().gap(8).items_center()
-                .child(div().flex_1().min_w(0).truncate().text_size(11.6).font_medium().text_color(disabled ? t.dim : t.foreground).child(l.label || "Quota"))
+                .child(div().flex_1().min_w(0).truncate().text_size(11.6).font_medium().text_color(disabled ? t.dim : t.foreground).child((p.id === "antigravity" && AGY_LIMIT_LABELS[l.id]) || l.label || "Quota"))
                 .when(!disabled && Boolean(l.reset), (el) => el.child(div().flex_none().px(5).py(1).rounded(4).bg(t.surface).text_size(9.8).text_color(t.dim).child(`↻ ${l.reset}`)))
                 .when(disabled, (el) => el.child(div().flex_none().px(5).py(1).rounded(4).bg(t.surface).text_size(9.8).text_color(t.dim).child("Disabled")))
-                .when(!disabled, (el) => el.child(div().w(42).flex_none().text_right().text_size(12).font_semibold()
-                  .text_color(isCrit ? t.blocked : isWarn ? t.ansi3 : t.foreground).child(`${pct}%`))))
+                .when(!disabled, (el) => el.child(div().w(60).flex_none().text_right().text_size(12).font_semibold()
+                  .text_color(isCrit ? t.blocked : isWarn ? t.ansi3 : t.foreground).child(showRemaining ? `${shownPct}% left` : `${shownPct}%`))))
               .when(!disabled, (el) => el.child(div().h(4).w_full().rounded(2).bg(t.surface).overflow_hidden()
-                .child(div().h_full().rounded(2).bg(barCol).w(`${Math.max(pct > 0 ? 2 : 0, pct)}%`))))
+                .child(div().h_full().rounded(2).bg(barCol).w(`${Math.max(barPct > 0 ? 2 : 0, barPct)}%`))))
               .when(disabled, (el) => el.child(div().text_size(10).text_color(t.dim).child("Paused while weekly limit is reached")));
           })));
       }
@@ -1277,7 +1398,7 @@ export default class MeherdrTools extends View {
   renderUsage(cx, t) {
     this.maybeActivate(cx);
     const inSearch = this.mode === "usages";
-    const isRefreshing = this.usageLoading || this.limitsLoading;
+    const isRefreshing = this.mode === "limits" ? this.limitsLoading : this.usageLoading;
     const modeLoading = this.mode === "limits" ? (this.limitsLoading && !this.limits) : (this.usageLoading && !this.usageLoaded);
     const head = v_flex().flex_none().border_b(1).border_color(t.border)
       .child(h_flex().h(38).px(12).gap(8).items_center()

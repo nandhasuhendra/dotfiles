@@ -33,6 +33,12 @@
           "content": { "mod": "meherdr-side", "props": { "part": "list" } }
         },
         {
+          "id": "sidebar-dock",
+          "type": "block",
+          "size": { "px": 178 },
+          "content": { "mod": "meherdr-workflow", "props": { "part": "dock" } }
+        },
+        {
           "id": "sidebar-footer",
           "type": "block",
           "size": { "px": 36 },

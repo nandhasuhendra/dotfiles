@@ -1,0 +1,5 @@
+{
+  "place": "none",
+  "title": "Workflow",
+  "overlay": { "kind": "dialog", "width": 580, "height": 660 }
+}

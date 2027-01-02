@@ -10,6 +10,12 @@
     },
     "buffer": "20%"
   },
+  "permission": {
+    "bash": {
+      "python3 /home/nanda-suhendra/.config/herdr-app/mods/meherdr-workflow/meherdr.py *": "allow",
+      "python3 /home/nanda-suhendra/dotfiles/herdr-app/mods/meherdr-workflow/meherdr.py *": "allow"
+    }
+  },
   "mcp": {
     "context7": {
       "type": "remote",

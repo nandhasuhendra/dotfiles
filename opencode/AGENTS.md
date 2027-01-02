@@ -45,3 +45,16 @@ Apply this workflow only when the user explicitly invokes `/work-spec`, `/work-h
 - Caveman is an opt-in chat skill (`/caveman`); it never changes artifact prose, gates or reports. Skills load their own frontmatter when relevant; do not pre-read skill bodies.
 - Model routing lives in each agent's frontmatter. Commands never dispatch subagents: each phase runs in-session under the relevant agent's persona, gated by `question` approval, with context passed compactly.
 - Keep handoffs compact: slug, paths, decisions, blockers, next action.
+
+## Meherdr Docs
+
+When the user asks to show/open/preview a `.md` file in Meherdr's Docs tab, run:
+`python3 /home/nanda-suhendra/.config/herdr-app/mods/meherdr-workflow/meherdr.py doc "<path-to-file.md>"`
+
+## Meherdr Workers (Manager mode)
+
+Only when the user asks you to act as a manager or delegate subtasks to fresh worker conversations (to save tokens/context), use:
+- Recommend agent/model/effort: `python3 /home/nanda-suhendra/.config/herdr-app/mods/meherdr-workflow/meherdr.py recommend --weight light|medium|heavy`
+- Spawn fresh worker: `python3 /home/nanda-suhendra/.config/herdr-app/mods/meherdr-workflow/meherdr.py spawn --task "<brief>" [--agent agy|opencode|omp|codex|claude] [--model M] [--effort E] [--weight light|medium|heavy] [--name TITLE] [--cwd DIR]`
+- List / read / send / close: `ls`, `read <id> --lines 60`, `send <id> "<msg>"`, `close <id>`
+Always state the chosen agent/model/effort (and mention recommendation/quota notes when relevant). Close workers after reading their concise summary.

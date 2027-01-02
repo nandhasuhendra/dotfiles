@@ -462,59 +462,68 @@ function threadCard(t, card, opts = {}) {
   ].filter(Boolean);
 
   const dotColor = showBlocked ? t.blocked : showDone ? t.done : null;
-  const rowContent = h_flex().flex_1().min_w(0).h(tree ? 26 : 28).px(tree ? 6 : 8).gap(6.5).items_center().rounded(5)
-    .when(isDropTarget, (el) => el.border_t(2).border_color(t.accent))
-    .when(on, (el) => el.bg(t.selected))
-    .when(!on && showBlocked, (el) => el.bg(hexAlpha(t.blocked, "10")))
-    .hover((s) => s.bg(on ? t.selected : t.hover))
+  const rowHeight = tree ? 42 : 44;
+  const topRow = h_flex().w_full().min_w(0).gap(6).items_center()
     .child(agentGlyph(program, lead, 13, t, on || status === "working" || showBlocked))
-    .when(showSpace, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(space.name)))
     .when(pinned, (el) => el.child(svg("mods/workspace-chrome/pin.svg").size(9.5).flex_none().text_color(t.dim)))
     .child(div().flex_1().min_w(0).truncate().text_size(12.2)
       .when(on, (el) => el.font_medium())
       .text_color(on || showBlocked || showDone ? t.foreground : status === "working" ? t.foreground : t.muted)
-      .child(card.title))
+      .child(card.title));
+
+  const metaRow = h_flex().w_full().min_w(0).pl(19).gap(6).items_center()
+    .when(showSpace, (el) => el.child(div().flex_none().text_size(10.2).text_color(t.dim).child(space.name)))
     .when(Boolean(usageText), (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).child(usageText)))
-    .when(!on && Boolean(lead?.terminal), (el) => el.child(
-      h_flex().id(`meherdr-mention-${tab.id}`).size(18).flex_none().items_center().justify_center().rounded(4)
-        .text_size(10.5).font_semibold().text_color(t.dim)
-        .hover((s) => s.bg(t.selected).text_color(t.accent))
-        .tooltip("Mention this conversation in the active terminal")
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => {
-          cx.stop_propagation();
-          openOverlay({
-            mod: "meherdr-mention",
-            kind: "popup",
-            width: 340,
-            height: 290,
-            props: {
-              target: {
-                terminal: lead.terminal,
-                tabId: tab.id,
-                spaceId: space.id,
-                spaceName: space.name || "Workspace",
-                title: card.title,
-                program: program?.name ?? "Terminal",
-                status,
-                cwd: lead.cwd || space.folder || "",
-              },
-            },
-          });
-        })
-        .child("@")))
     .when(Boolean(helperEl), (el) => el.child(helperEl))
+    .child(div().flex_1().min_w(0))
+    .when(!on && Boolean(lead?.terminal), (el) => el
+      .child(
+        h_flex().id(`meherdr-mention-${tab.id}`).size(17).flex_none().items_center().justify_center().rounded(4)
+          .text_size(10.2).font_semibold().text_color(t.dim)
+          .hover((s) => s.bg(t.selected).text_color(t.accent))
+          .tooltip("Mention this conversation in the active terminal")
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            openOverlay({
+              mod: "meherdr-mention",
+              kind: "popup",
+              width: 340,
+              height: 290,
+              props: {
+                target: {
+                  terminal: lead.terminal,
+                  tabId: tab.id,
+                  spaceId: space.id,
+                  spaceName: space.name || "Workspace",
+                  title: card.title,
+                  program: program?.name ?? "Terminal",
+                  status,
+                  cwd: lead.cwd || space.folder || "",
+                },
+              },
+            });
+          })
+          .child("@")))
     .when(status === "working", (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(10.5).flex_none().text_color(t.working).spin(900)))
     .when(Boolean(dotColor), (el) => el.child(div().size(6).rounded_full().flex_none().bg(dotColor)))
-    .when(!dotColor && status !== "working" && Boolean(timeText), (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).opacity(0.7).child(timeText)));
+    .when(!dotColor && status !== "working" && Boolean(timeText), (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).opacity(0.75).child(timeText)));
 
-  return h_flex().id(`meherdr-thread-${tab.id}`).relative().flex_none().h(tree ? 26 : 28).items_center()
+  const rowContent = v_flex().flex_1().min_w(0).h(rowHeight).px(tree ? 6 : 8).py(4).gap(2).justify_center().rounded(5)
+    .when(isDropTarget, (el) => el.border_t(2).border_color(t.accent))
+    .when(on, (el) => el.bg(t.selected))
+    .when(!on && showBlocked, (el) => el.bg(hexAlpha(t.blocked, "10")))
+    .hover((s) => s.bg(on ? t.selected : t.hover))
+    .child(topRow)
+    .child(metaRow);
+
+  return h_flex().id(`meherdr-thread-${tab.id}`).relative().flex_none().h(rowHeight).items_center()
     .when(isDragging, (el) => el.opacity(0.5))
     .when(tree, (el) => el.pl(42).pr(2)
       // Smooth rounded L-shaped tree connector aligned under the monogram tile
       .when(!isLast, (x) => x.child(div().absolute().left(28).top(0).w(1.5).h("100%").bg(t.border)))
-      .child(div().absolute().left(28).top(0).w(12).h(14).border_l(1.5).border_b(1.5).border_color(t.border).rounded_bl(5)))
+      .child(div().absolute().left(28).top(0).w(12).h(15).border_l(1.5).border_b(1.5).border_color(t.border).rounded_bl(5)))
     .when(!tree, (el) => el.px(2))
     .cursor_pointer()
     .tooltip(tipParts.join(" · "))

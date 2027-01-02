@@ -464,11 +464,15 @@ def _resolve_agy(all_data):
                     merge(node_index, other)
                 key_map[key] = node_index
 
-    for file_index, (_path, _session, _data) in enumerate(all_data):
+    roots_by_file = [[] for _ in all_data]
+    for node_index, node in enumerate(nodes):
+        if node["parent"] == node_index:
+            roots_by_file[node["fileIndex"]].append(node_index)
+
+    for file_index in range(len(all_data)):
         records = []
-        for node_index, node in enumerate(nodes):
-            if node["parent"] != node_index or node["fileIndex"] != file_index:
-                continue
+        for node_index in roots_by_file[file_index]:
+            node = nodes[node_index]
             record = dict(node["record"])
             resolved = global_models.get(node["modelId"]) if node["modelId"] in global_models else None
             fallback = AGY_MODEL_IDS.get(node["modelId"]) if resolved is None else None
@@ -516,8 +520,11 @@ def _save_agy_cache(path, databases):
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = "%s.tmp-%d" % (path, os.getpid())
+        # json.dumps uses the C encoder; json.dump to a stream is pure Python
+        # and takes several seconds for the ~20 MB cache on each refresh.
+        payload = json.dumps({"version": 1, "databases": databases}, separators=(",", ":"))
         with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump({"version": 1, "databases": databases}, handle, separators=(",", ":"))
+            handle.write(payload)
         os.replace(tmp, path)
     except Exception:
         try:
